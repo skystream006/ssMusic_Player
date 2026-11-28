@@ -51,11 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.repeatOnLifecycle
 import com.ssytdlp.app.core.*
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 val LocalWaveAppearance = staticCompositionLocalOf { true }
@@ -178,17 +174,11 @@ fun MusicApp(model: MusicViewModel, requestNotifications: () -> Unit) {
     var settingsReturnPlayer by rememberSaveable { mutableStateOf(false) }
     var libraryBrowser by rememberSaveable(screen) { mutableStateOf(false) }
     val libraryUi = key(account?.origin, account?.user?.id) { rememberLibraryBrowsingState(model.library) }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(account, playback.connected, playback.track) {
         if (account == null || (playback.connected && playback.track == null)) playerExpanded = false
     }
     LaunchedEffect(account?.user?.isShared, screen) {
         if (account?.user?.isShared == true && screen == 3) screen = 2
-    }
-    LaunchedEffect(lifecycle, account, screen, playerExpanded) {
-        if (account != null && (screen == 0 || playerExpanded)) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while (true) { model.pollTranscriptions(); delay(10_000) }
-        }
     }
     val back: () -> Unit = {
         if (playerExpanded) playerExpanded = false
@@ -246,7 +236,8 @@ fun MusicApp(model: MusicViewModel, requestNotifications: () -> Unit) {
                     if (visibleScreen == 0) LibraryTopBar(model.library, !model.busy,
                         onBrowse = { libraryBrowser = true }, onSearch = model::search,
                         onRefresh = model::refresh, onSettings = openSettings, showBrowser = !landscape)
-                    else MusicTopBar(account!!.user.name, !model.busy, model::refresh,
+                    else MusicTopBar(account!!.user.name, !model.busy,
+                        onRefresh = if (visibleScreen == 3) model::refreshJobs else model::refresh,
                         onSettings = openSettings, onBack = back)
                 }
             }, bottomBar = {

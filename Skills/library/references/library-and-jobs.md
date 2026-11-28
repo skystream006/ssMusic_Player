@@ -11,7 +11,7 @@ Locate the named method first; do not read the entire file.
 | Song transfer/remove/reorder and version conflict | `transfer`, `remove`, `reorder`, `mutateSong`, `launchSongAction` | `PlaylistEditingTest`, relevant `AccountRefreshTest` cases |
 | Stale rating/transcription/privacy/artwork on queued tracks | `LibraryState.rating`, `transcription`, `privacy`, `artworkUrl`, `withTrackPage`, `pollTranscriptions` | `LibraryStateTest`, `PrivacyActionsTest` |
 | Media ownership/sharing rules | [Models.kt](../../../core/src/main/kotlin/com/ssytdlp/app/core/Models.kt): `LibraryPlaylist.canRename/canShare/canChangePrivacy`, `Job.canModify`, `Track.privacy`; view-model `setSongPrivate`, `setPlaylistPrivate`, `saveContributors` | `ModelsTest`, `PrivacyTest`, `PlaylistSharingTest`, `PrivacyActionsTest` |
-| Client job controls or server backup settings | `createJob`, `jobAction`, `pollJobs`, `playJob`, `startBackup`, `backupSchedule`, `pollSettings` | Relevant `AccountRefreshTest`, `BackgroundApiTest`, and UI cases; add a focused regression if none covers the operation |
+| Client job controls or server backup settings | `createJob`, `jobAction`, `loadJobs`, `refreshJobs`, `playJob`, `startBackup`, `backupSchedule`, `pollSettings` | Relevant `JobsUiTest`, `AccountRefreshTest`, and `BackgroundApiTest` cases |
 
 ## State and contract invariants
 

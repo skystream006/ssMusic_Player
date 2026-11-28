@@ -594,9 +594,10 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
         library = library.withPageSize(size)
         getApplication<Application>().getSharedPreferences("settings", 0).edit().putInt("items_per_page", size.items).apply()
     }
-    fun refresh() = launchAction { loadLibrary(); refreshTracks(); refreshHealth() }
+    fun refresh() = launchAction { loadLibrary(); refreshTracks(refreshQueue = true); refreshHealth() }
 
-    fun refreshTracks(debounce: Boolean = false, background: Boolean = false) {
+    fun refreshTracks(debounce: Boolean = false, background: Boolean = false, refreshQueue: Boolean = false) {
+        val account = sessions.account.value
         val showLoading = !background || library.loading
         trackRequest?.cancel()
         trackRequest = viewModelScope.launch {
@@ -609,6 +610,7 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
                     val result = api.allTracks(library)
                     if (generation == transcriptionGeneration && reorderRequest?.isActive != true) {
                         acceptTrackPage(result)
+                        if (refreshQueue && account != null) refreshQueueDetails(account, generation, result.files)
                         break
                     }
                 } while (true)
@@ -651,7 +653,8 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
         }
     }
 
-    suspend fun pollJobs() { runAction { jobs = ApiJson.decodeFromJsonElement(api.request("/api/jobs")) } }
+    fun refreshJobs() = launchAction { loadJobs() }
+    internal suspend fun loadJobs() { runAction { jobs = ApiJson.decodeFromJsonElement(api.request("/api/jobs")) } }
     suspend fun pollTranscriptions(extraTracks: List<Track> = emptyList()) {
         val account = sessions.account.value ?: return
         transcriptionPoll.withLock {
@@ -659,29 +662,36 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
             val generation = transcriptionGeneration
             val selection = library
             val request = trackRequest
-            var refreshedKeys = emptySet<String>()
+            var refreshed = emptyList<Track>()
             if (!selection.loading && reorderRequest?.isActive != true && pendingSongs.isEmpty()) runAction {
                 val result = api.allTracks(selection)
                 if (sessions.account.value == account && generation == transcriptionGeneration &&
                     trackRequest === request) {
                     acceptTrackPage(result)
-                    refreshedKeys = result.files.map { it.key }.toSet()
+                    refreshed = result.files
                 }
             }
-            val queued = (playback.state.value.queue + extraTracks).distinctBy { it.key }
-                .filter { it.key !in refreshedKeys }
-            for ((jobId, tracks) in queued.groupBy { it.jobId }) {
-                if (sessions.account.value != account || generation != transcriptionGeneration) return@withLock
-                runAction {
-                    val job = ApiJson.decodeFromJsonElement<Job>(api.request("/api/jobs/${encode(jobId)}"))
-                    val privacyFiles = if (library.needsPrivacyRefresh(job, tracks)) {
-                        ApiJson.decodeFromJsonElement<TrackPage>(api.request("/api/jobs/${encode(jobId)}/files"))
-                    } else null
-                    if (sessions.account.value == account && generation == transcriptionGeneration) {
-                        acceptTranscriptions(job, tracks)
-                        if (privacyFiles != null) library = library.withPrivacyFiles(privacyFiles.files, job)
-                            .withSongVideos(privacyFiles.files, job.id)
-                    }
+            refreshQueueDetails(account, generation, refreshed, extraTracks)
+        }
+    }
+
+    private suspend fun refreshQueueDetails(account: Account, generation: Long, refreshed: List<Track>,
+        extraTracks: List<Track> = emptyList()) {
+        val candidates = playback.state.value.queue + extraTracks
+        if (candidates.isEmpty()) return
+        val refreshedKeys = refreshed.mapTo(hashSetOf()) { it.key }
+        val queued = candidates.distinctBy { it.key }.filterNot { it.key in refreshedKeys }
+        for ((jobId, tracks) in queued.groupBy { it.jobId }) {
+            if (sessions.account.value != account || generation != transcriptionGeneration) return
+            runAction {
+                val job = ApiJson.decodeFromJsonElement<Job>(api.request("/api/jobs/${encode(jobId)}"))
+                val privacyFiles = if (library.needsPrivacyRefresh(job, tracks)) {
+                    ApiJson.decodeFromJsonElement<TrackPage>(api.request("/api/jobs/${encode(jobId)}/files"))
+                } else null
+                if (sessions.account.value == account && generation == transcriptionGeneration) {
+                    acceptTranscriptions(job, tracks)
+                    if (privacyFiles != null) library = library.withPrivacyFiles(privacyFiles.files, job)
+                        .withSongVideos(privacyFiles.files, job.id)
                 }
             }
         }
@@ -720,13 +730,13 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
         try {
             api.request("/api/jobs", "POST", json("url" to url.trim(), "downloadType" to if (video) "video" else "audio", "metadataOnly" to metadataOnly))
             message("Added to downloads.")
-            pollJobs()
+            loadJobs()
             loadLibrary()
             refreshTracks()
         } catch (error: ApiException) {
             if (error.payload?.get("code")?.jsonPrimitive?.content == "JOB_ALREADY_EXISTS") {
                 message("This URL already has a job. Open Jobs to view it or rerun it.")
-                pollJobs()
+                loadJobs()
             } else throw error
         }
     }
@@ -738,7 +748,7 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
             "delete" -> api.request("/api/jobs/${encode(job.id)}", "DELETE")
             "link" -> api.request("/api/library/links", "POST", json("jobId" to job.id))
         }
-        pollJobs()
+        loadJobs()
         loadLibrary()
         refreshTracks()
     }
@@ -1346,6 +1356,7 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
         val result = api.upload(body).jsonObject
         message("Imported ${result["importedFiles"]?.jsonPrimitive?.content ?: "0"} files.")
         onSuccess()
+        loadJobs()
         loadLibrary()
         refreshTracks()
     }
@@ -1354,20 +1365,21 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
         val result = api.request("/api/jobs/import", "POST", json("mode" to "itunes", "source" to "local", "xmlName" to xmlName, "zipName" to zipName)).jsonObject
         message("Imported ${result["importedFiles"]?.jsonPrimitive?.content ?: "0"} files.")
         onSuccess()
+        loadJobs()
         loadLibrary()
         refreshTracks()
     }
 
     fun renameJob(job: Job, title: String) = launchAction {
         api.request("/api/jobs/${encode(job.id)}/title", "PATCH", json("playlistTitle" to title.trim()))
-        pollJobs()
+        loadJobs()
         loadLibrary()
         refreshTracks()
     }
 
     fun saveContributors(job: Job, ids: Set<String>) = launchAction {
         api.request("/api/jobs/${encode(job.id)}/contributors", "PUT", buildJsonObject { put("userIds", buildJsonArray { ids.forEach { add(it) } }) })
-        pollJobs()
+        loadJobs()
         loadLibrary()
     }
 
