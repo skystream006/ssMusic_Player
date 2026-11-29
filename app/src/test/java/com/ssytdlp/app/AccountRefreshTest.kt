@@ -14,6 +14,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import androidx.media3.session.MediaSession.ControllerInfo
@@ -861,6 +862,55 @@ class AccountRefreshTest {
         assertFalse(sessions.updateUser(account, shared))
         assertFalse(sessions.updateUser(replacement, shared.copy(id = "other-user")))
         assertEquals(replacement, sessions.account.value)
+    }
+
+    @Test fun libraryAndJobsLoadOnceAndRefreshFromTheirOwnToolbar() {
+        val track = Track("source", "song.mp3", title = "Original song")
+        val queued = Track("other", "queued.mp3")
+        val song = AtomicReference(track)
+        val job = AtomicReference(Job("source", "First download", initiatedBy = account.user))
+        val model = startModel { request ->
+            when (request.requestUrl!!.encodedPath) {
+                "/api/library/tracks" -> MockResponse().setBody(ApiJson.encodeToString(TrackPage(files = listOf(song.get()))))
+                "/api/jobs" -> MockResponse().setBody(ApiJson.encodeToString(listOf(job.get())))
+                "/api/jobs/other" -> MockResponse().setBody("""{"id":"other","transcriptions":{"queued.mp3":{"status":"transcribed"}}}""")
+                "/api/library/backup" -> MockResponse().setBody("{}")
+                else -> null
+            }
+        }
+        application.serverConfig.set(account.origin)
+        compose.runOnUiThread { ViewModelProvider(compose.activity)[AppUpdater::class.java].viewModelScope.cancel() }
+        compose.setContent { MusicApp(model) {} }
+        fun listReads() = drainRequests().map { it.requestUrl!!.encodedPath }
+            .filter { it == "/api/library/tracks" || it.startsWith("/api/jobs") }
+        fun leaveScreenIdle() {
+            compose.mainClock.advanceTimeBy(21_000)
+            shadowOf(Looper.getMainLooper()).idleFor(21, TimeUnit.SECONDS)
+            compose.waitForIdle()
+        }
+
+        compose.onNodeWithText("Original song").assertIsDisplayed()
+        setPlayback(model, PlaybackState(queue = listOf(track, queued, queued)))
+        song.set(track.copy(title = "Updated song"))
+        leaveScreenIdle()
+        assertEquals(listOf("/api/library/tracks"), listReads())
+        compose.onNodeWithContentDescription("Refresh").performClick()
+        waitFor { !model.library.loading && model.library.transcription(queued)?.status == "transcribed" }
+        compose.onNodeWithText("Updated song").assertIsDisplayed()
+        assertEquals(listOf("/api/library/tracks", "/api/jobs/other"), listReads())
+
+        compose.onNodeWithContentDescription("Settings").performClick()
+        compose.onNodeWithText("Server").performScrollTo().performClick()
+        compose.onNodeWithText("Jobs").performScrollTo().performClick()
+        waitFor { model.jobs == listOf(job.get()) }
+        compose.onNodeWithText("First download").assertIsDisplayed()
+        job.set(job.get().copy(playlistTitle = "Updated download"))
+        leaveScreenIdle()
+        assertEquals(listOf("/api/jobs"), listReads())
+        compose.onNodeWithContentDescription("Refresh").performClick()
+        waitFor { model.jobs == listOf(job.get()) }
+        compose.onNodeWithText("Updated download").assertIsDisplayed()
+        assertEquals(listOf("/api/jobs"), listReads())
     }
 
     @Test fun startupAndRefreshEnableTranscriptionOnlyForActiveHealth() {

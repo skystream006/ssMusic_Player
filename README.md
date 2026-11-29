@@ -301,7 +301,7 @@ your permissions. Playlist, folder, and download-job menus remain alphabetical.
 | Organization | Create/rename/remove/move folders, create empty playlists, move playlists, add/move/remove song memberships, drag to reorder songs within an unfiltered playlist page |
 | Playback | Authenticated audio/video streams, song-linked video downloads, album art/visualizer/video display selection, persistent mini-player, full player, seek, next/previous, queue editing, shuffle, repeat, instrumental companions |
 | Lyrics and tags | Album artwork, expandable full-screen SYLT/USLT lyrics, timestamp-highlighted seekable SYLT lyrics, plain USLT lyrics, editing both lyric formats and MP3 tags/ratings, transcription requests and locking |
-| Jobs | Add audio/video YouTube jobs, metadata-only jobs, status polling, search, owner filter, rerun, rename, delete, contributors, add existing files to playlists, save ZIPs |
+| Jobs | Add audio/video YouTube jobs, metadata-only jobs, manual status refresh, search, owner filter, rerun, rename, delete, contributors, add existing files to playlists, save ZIPs |
 | Import | Android document picker for media files or iTunes XML + ZIP; server-local XML + ZIP imports; server upload limits enforced while streaming |
 | Backup | Android/iTunes exports, progress, download latest ZIP, daily/weekly UTC schedules |
 | Settings | Updates at the top, Blue Wave appearance, edge-lighting toggle, optional server-synced theme and light/dark mode, account expiry, server media count, items per page and offline cache size under Server, collapsible device/debugging sections, browser account/admin access |
@@ -309,7 +309,9 @@ your permissions. Playlist, folder, and download-job menus remain alphabetical.
 Library loading and refresh retrieve the complete selected playlist, folder, or
 search result before displaying local pages. Name and rating sorts apply before
 pagination; changing the sort or page does not request the server. **Order number**
-restores the saved order.
+restores the saved order. Library and Now Playing do not periodically reload tracks.
+Tap **Refresh** to pick up server changes, including status changes for queued songs.
+Jobs loads the list when opened or resumed; tap **Refresh** there for the latest job status.
 
 **Settings > Server > Items per page** selects 50 (default), 100, 200, 500, or
 1000 tracks per page, matching the server's choices. The selection is saved on this

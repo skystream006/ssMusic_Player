@@ -31,7 +31,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.ssytdlp.app.core.*
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.serialization.json.*
 
 @Composable
@@ -45,10 +44,8 @@ fun JobsScreen(model: MusicViewModel, requestNotifications: () -> Unit, download
     var userFilter by rememberSaveable(account?.origin, user.id, user.role) { mutableStateOf("mine") }
     var filterOpen by remember(account?.origin, user.id, user.role) { mutableStateOf(false) }
     val admin = user.role == "admin"
-    LaunchedEffect(lifecycle) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while (true) { model.pollJobs(); delay(5_000) }
-        }
+    LaunchedEffect(lifecycle, model, account?.origin, user.id, account?.session) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.loadJobs() }
     }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
