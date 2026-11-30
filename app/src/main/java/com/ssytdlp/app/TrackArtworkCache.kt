@@ -58,6 +58,11 @@ internal class TrackArtworkCache(
         val next = currentAccount()?.let(::MetadataOwner)
         if (next == owner) return
         owner = next
+        clear()
+    }
+
+    @Synchronized
+    fun clear() {
         generation++
         pending.values.toList().forEach { it.cancel() }
         pending.clear()

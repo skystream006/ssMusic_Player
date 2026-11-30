@@ -43,6 +43,10 @@ class PlaybackStore(context: Context) {
         }
     }
 
+    @Synchronized internal fun clearPlayback() {
+        check(preferences.edit().remove("snapshot").commit()) { "Unable to clear saved playback." }
+    }
+
     @Synchronized fun savePlayback(account: Account, snapshot: SavedPlayback, synchronous: Boolean = false) {
         if (!owns(account)) return
         val encoded = ApiJson.encodeToString(snapshot)

@@ -31,7 +31,8 @@ data class UserResponse(val user: User)
 @Serializable
 data class LibraryEntry(
     val id: String, val type: String, val name: String = "", val parentId: String? = null,
-    val protected: Boolean = false, @SerialName("private") val isPrivate: Boolean = false
+    val protected: Boolean = false, @SerialName("private") val isPrivate: Boolean = false,
+    val locked: Boolean = false, val tertiaryOnly: Boolean = false
 )
 
 @Serializable
@@ -39,7 +40,8 @@ data class LibraryPlaylist(
     val id: String, val playlistTitle: String = "", val songCount: Int = 0, val jobId: String? = null,
     @SerialName("private") val isPrivate: Boolean = false,
     val initiatedBy: User? = null, val status: String = "",
-    val contributors: List<User> = emptyList(), val playlistArtworkUrl: String? = null
+    val contributors: List<User> = emptyList(), val playlistArtworkUrl: String? = null,
+    val tertiaryOnly: Boolean = false
 ) {
     fun canChangePrivacy(user: User?) = ownsMedia(user, initiatedBy)
     fun canRename(user: User?) = user != null && !user.isShared && user.id.isNotBlank() &&
@@ -57,6 +59,15 @@ data class Library(
     val playlists: List<LibraryPlaylist> = emptyList(),
     val jobs: List<Job> = emptyList()
 )
+
+@Serializable
+data class ServerOrigins(val primary: String, val secondary: String? = null, val tertiary: String? = null)
+
+@Serializable
+data class FolderPin(val userId: String, val folderId: String, val ownerName: String, val folderName: String)
+
+@Serializable
+data class FolderPins(val folders: List<FolderPin>)
 
 @Serializable
 data class PlaylistLink(val id: String, val title: String)

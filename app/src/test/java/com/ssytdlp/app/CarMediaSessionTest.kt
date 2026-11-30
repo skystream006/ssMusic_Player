@@ -91,6 +91,19 @@ class CarMediaSessionTest {
         session.release()
     }
 
+    @Test fun lockedCarFolderDirectsTheUserToThePhoneWithoutLoadingItsSongs() = kotlinx.coroutines.runBlocking {
+        var loads = 0
+        val catalog = CarMediaCatalog(CarArtwork(owner, R.mipmap.ic_launcher),
+            { Library(entries = listOf(LibraryEntry("locked", "folder", "Private folder", isPrivate = true, locked = true))) },
+            { _, _ -> loads++; listOf(song) })
+        val row = catalog.children("auto:library").single()
+        assertTrue(row.mediaMetadata.title.toString().contains("unlock on phone"))
+        val error = runCatching { catalog.children(row.mediaId) }.exceptionOrNull()
+        assertTrue(error is IllegalArgumentException)
+        assertTrue(error?.message.orEmpty().contains("unlock this folder on your phone"))
+        assertEquals(0, loads)
+    }
+
     @Test fun `browse and cold play a duplicate on the last page in its authenticated playlist queue`() {
         val root = callback.onGetLibraryRoot(session, car, null).get().value!!
         val library = children(root).single()

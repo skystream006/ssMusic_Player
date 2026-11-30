@@ -109,6 +109,56 @@ class ServerApiTest {
 
     @After fun teardown() { server.shutdown() }
 
+    @Test fun `folder grant supplements bearer on library artwork and playback reads`() = runBlocking {
+        server.enqueue(MockResponse().addHeader("Set-Cookie",
+            "ssmusic_folder_access=folder-grant; Path=/; Secure; HttpOnly; SameSite=Strict").setBody("{}"))
+        api.request("/api/library/folders/private/unlock", "POST", json("pin" to "123456"))
+        assertNull(server.takeRequest().getHeader("Cookie"))
+        for (path in listOf("/api/library", "/api/jobs/job/artwork/song", "/api/jobs/job/stream/song")) {
+            server.enqueue(MockResponse().setBody("{}"))
+            if (path.contains("/stream/")) api.playbackCalls(account!!).newCall(
+                Request.Builder().url(api.url(path)).build()).execute().close()
+            else api.request(path)
+            val request = server.takeRequest()
+            assertEquals("ssmusic_folder_access=folder-grant", request.getHeader("Cookie"))
+            assertEquals("Bearer $token", request.getHeader("Authorization"))
+        }
+        server.enqueue(MockResponse().setBody("{}"))
+        api.exchange(account!!.origin, json("code" to "code"))
+        assertNull(server.takeRequest().getHeader("Cookie"))
+    }
+
+    @Test fun `folder cookies are isolated from token changes and explicit clearing`() = runBlocking {
+        val original = account!!
+        for (change in listOf<() -> Unit>(
+            { account = original.copy(session = original.session.copy(token = "new-session")) },
+            { api.clearFolderAccess() }
+        )) {
+            account = original
+            server.enqueue(MockResponse().addHeader("Set-Cookie",
+                "ssmusic_folder_access=grant; Path=/; Secure; HttpOnly").setBody("{}"))
+            api.request("/api/library/folders/private/unlock", "POST", json("pin" to "123456"))
+            server.takeRequest()
+            change()
+            server.enqueue(MockResponse().setBody("{}"))
+            api.request("/api/library")
+            assertNull(server.takeRequest().getHeader("Cookie"))
+        }
+    }
+
+    @Test fun `folder grants reject domain cookies and never retain other server cookies`() = runBlocking {
+        for (cookie in listOf("other_session=secret; Path=/; Secure; HttpOnly",
+            "ssmusic_folder_access=grant; Domain=localhost; Path=/; Secure; HttpOnly",
+            "ssmusic_folder_access=grant; Path=/; HttpOnly")) {
+            server.enqueue(MockResponse().addHeader("Set-Cookie", cookie).setBody("{}"))
+            api.request("/api/library/folders/private/unlock", "POST", json("pin" to "123456"))
+            server.takeRequest()
+            server.enqueue(MockResponse().setBody("{}"))
+            api.request("/api/library")
+            assertNull(server.takeRequest().getHeader("Cookie"))
+        }
+    }
+
     @Test fun `shared users do not log health or jobs statuses`() {
         val shared = account!!.copy(user = account!!.user.copy(role = "Shared"))
         assertFalse(shouldLogApiStatus(shared, "/api/health"))

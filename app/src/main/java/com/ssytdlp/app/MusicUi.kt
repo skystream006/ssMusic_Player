@@ -273,6 +273,7 @@ fun MusicApp(model: MusicViewModel, requestNotifications: () -> Unit) {
             PlaybackEdgeLighting(account != null && playback.playing, Modifier.matchParentSize(),
                 enabled = model.edgeLightingEnabled, style = model.edgeLightingStyle)
             PlaylistEditor(model)
+            FolderAccessEditor(model)
         }
       }
     }
@@ -501,7 +502,7 @@ private fun LibraryBrowserPane(model: MusicViewModel, modifier: Modifier = Modif
     val library = model.library.library
     val parent = browsing.parent
     val account by model.sessions.account.collectAsStateWithLifecycle()
-    var create by remember { mutableStateOf(false) }
+    var createPublicFolder by remember { mutableStateOf(false) }
     var createPlaylist by rememberSaveable(account?.origin, account?.user?.id, account?.session?.token) { mutableStateOf(false) }
     val canCreatePlaylist = account?.user?.let { !it.isShared && it.id.isNotBlank() } == true
     LazyColumn(modifier, state = browsing.browser) {
@@ -509,7 +510,9 @@ private fun LibraryBrowserPane(model: MusicViewModel, modifier: Modifier = Modif
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             if (parent != null) ToolButton(Icons.AutoMirrored.Rounded.ArrowBack, "Parent folder") { browsing.navigateUp(library.entries) }
             Text(library.entries.find { it.id == parent }?.name ?: "Library", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 2)
-            ToolButton(Icons.Rounded.CreateNewFolder, "Create folder") { create = true }
+            ToolButton(Icons.Rounded.CreateNewFolder, "Create folder", enabled = !model.busy) {
+                if (canCreatePlaylist) model.openFolderAccess(parentId = parent) else createPublicFolder = true
+            }
             if (canCreatePlaylist) ToolButton(Icons.AutoMirrored.Rounded.PlaylistAdd, "New playlist",
                 enabled = !model.busy) { model.clearPlaylistCreationResult(); createPlaylist = true }
         }
@@ -524,11 +527,14 @@ private fun LibraryBrowserPane(model: MusicViewModel, modifier: Modifier = Modif
         val playlist = library.playlists.find { it.id == entry.id }
         val title = playlist?.playlistTitle?.ifBlank { entry.name } ?: entry.name
         ListItem(headlineContent = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-            supportingContent = { Text(if (entry.type == "folder") "Folder"
-                else "${playlist?.songCount ?: 0} tracks" + if (playlist?.isPrivate == true) " · Private" else "") },
+            supportingContent = { Text(if (entry.type == "folder") {
+                if (entry.locked) "Folder - Locked" else if (entry.isPrivate) "Folder - PIN unlocked" else "Folder"
+            } else "${playlist?.songCount ?: 0} tracks" +
+                if (playlist?.tertiaryOnly == true) " · Private · Tertiary only"
+                else if (playlist?.isPrivate == true) " · Private" else "") },
             leadingContent = {
                 Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                    if (entry.type == "folder") Icon(Icons.Rounded.Folder, null)
+                    if (entry.type == "folder") Icon(if (entry.locked) Icons.Rounded.Lock else Icons.Rounded.Folder, null)
                     else {
                         val cover = rememberThumbnail(playlist?.playlistArtworkUrl, model.api, account)
                         if (cover == null) Icon(Icons.AutoMirrored.Rounded.QueueMusic, null)
@@ -538,13 +544,14 @@ private fun LibraryBrowserPane(model: MusicViewModel, modifier: Modifier = Modif
                 }
             },
             trailingContent = { EntryMenu(model, entry) }, modifier = Modifier.clickable {
-                if (entry.type == "folder") browsing.parent = entry.id else { model.selectLibrary(entry.id); onSelect() }
+                if (entry.locked) model.openFolderAccess(entry, unlock = true, onUnlocked = { browsing.parent = entry.id })
+                else if (entry.type == "folder") browsing.parent = entry.id else { model.selectLibrary(entry.id); onSelect() }
             })
         }
     }
-    if (create) NameDialog("New folder", "", { create = false }) { name ->
-        model.createFolder(name, parent)
-        create = false
+    if (createPublicFolder) NameDialog("New folder", "", { createPublicFolder = false }) {
+        model.createFolder(it, parent)
+        createPublicFolder = false
     }
     if (createPlaylist && canCreatePlaylist) NewPlaylistDialog(model, dismiss = { createPlaylist = false }) {
         createPlaylist = false
@@ -586,12 +593,21 @@ fun EntryMenu(model: MusicViewModel, entry: LibraryEntry) {
     var rename by remember { mutableStateOf(false) }
     var remove by remember { mutableStateOf(false) }
     var move by remember { mutableStateOf(false) }
+    var lock by remember { mutableStateOf(false) }
     var share by remember(entry.id, account?.origin, account?.user?.id, account?.session) { mutableStateOf(false) }
     val canEdit = entry.type == "playlist" && playlist != null &&
         account?.user?.let { !it.isShared && it.id.isNotBlank() } == true
     Box {
         ToolButton(Icons.Rounded.MoreVert, "Options for ${entry.name}", enabled = !model.busy) { open = true }
         DropdownMenu(open, { open = false }) {
+            if (entry.type == "folder" && !entry.locked && account?.user?.isShared == false) {
+                DropdownMenuItem(text = { Text("Folder access") },
+                    leadingIcon = { Icon(Icons.Rounded.Lock, null) },
+                    onClick = { open = false; model.openFolderAccess(entry) })
+                if (entry.isPrivate) DropdownMenuItem(text = { Text("Lock folder") },
+                    leadingIcon = { Icon(Icons.Rounded.Lock, null) },
+                    onClick = { open = false; lock = true })
+            }
             if (canEdit) DropdownMenuItem(text = { Text("Edit playlist") },
                 leadingIcon = { Icon(Icons.Rounded.Edit, null) },
                 enabled = !model.busy && playlist?.active == false,
@@ -613,8 +629,14 @@ fun EntryMenu(model: MusicViewModel, entry: LibraryEntry) {
                     enabled = !model.busy && !playlist.isPrivate && playlist.songCount > 0,
                     onClick = { open = false; share = true })
             }
+            if (entry.type == "folder" && entry.locked && account?.user?.isShared == false) {
+                DropdownMenuItem(text = { Text("Unlock folder") }, leadingIcon = { Icon(Icons.Rounded.LockOpen, null) },
+                    onClick = { open = false; model.openFolderAccess(entry, unlock = true) })
+            }
         }
     }
+    if (lock) ConfirmDialog("Lock folder?", "This also stops playback and clears the queue and local media cache.",
+        { lock = false }) { model.lockFolder(entry); lock = false }
     if (rename) NameDialog("Rename folder", entry.name, { rename = false }) { model.folder(it, entry); rename = false }
     if (remove) ConfirmDialog("Remove folder?", "Contents will move to its parent folder.", { remove = false }) { model.folder(entry.name, entry, true); remove = false }
     if (move) DestinationDialog("Move to folder", listOf(null to "Library root") + model.library.library.entries

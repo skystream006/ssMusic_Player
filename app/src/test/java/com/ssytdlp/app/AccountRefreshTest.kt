@@ -143,6 +143,33 @@ class AccountRefreshTest {
     }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test fun folderRelockRebuildsThePlayerWithoutSavingOrRestoringTheRevokedQueue() {
+        compose.runOnUiThread {
+            sessions.save(account)
+            val service = Robolectric.buildService(PlaybackService::class.java).create()
+            try {
+                shadowOf(Looper.getMainLooper()).idle()
+                val host = ControllerInfo.createTestOnlyControllerInfo("car", 1, 2, 0, 0, true, Bundle.EMPTY)
+                val session = service.get().onGetSession(host)!!
+                val previous = session.player
+                val track = com.ssytdlp.app.core.Track("job", "secret.mp3", streamUrl = "/api/stream/secret.mp3")
+                previous.setMediaItem(track.toMediaItem(application.api))
+                shadowOf(Looper.getMainLooper()).idle()
+                assertEquals(1, sessions.playback.playback(account)!!.queue.size)
+
+                sessions.resetLibraryAccess()
+                shadowOf(Looper.getMainLooper()).idle()
+
+                assertNotSame(previous, session.player)
+                assertEquals(0, session.player.mediaItemCount)
+                assertFalse(session.player.playWhenReady)
+                assertTrue(sessions.playback.playback(account)?.queue.isNullOrEmpty())
+            } finally { service.destroy() }
+            assertTrue(sessions.playback.playback(account)?.queue.isNullOrEmpty())
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     @Test fun themedCarBrowserSharesThePlaybackTokenAndExposesSearch() {
         compose.runOnUiThread {
             sessions.save(account)

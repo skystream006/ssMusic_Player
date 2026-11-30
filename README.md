@@ -717,6 +717,46 @@ generate public share links, and existing links stop working while the source is
 private. Previously downloaded copies cannot be recalled. Requires a server with
 privacy support (ssMusic_Server PR #21).
 
+### Encrypted playlists, PIN folders, and tertiary access
+
+On current servers, private playlist files and derived server caches are encrypted
+at rest. Encryption and authorized decryption are performed by the server; the app
+uses the existing authenticated HTTPS streams, including seeking. This does not
+add device-side file encryption or recall copies already downloaded elsewhere.
+
+Choose **Create folder** or a folder's **Folder access** menu to require a
+6–12-digit PIN, change its PIN, or remove the requirement. Leave an existing
+folder's new PIN blank to keep it. Tapping a locked folder prompts for its PIN;
+five incorrect attempts cause a 15-minute server lockout. Unlocks belong to the
+current account, server address, and sign-in session. The app keeps the separate
+folder-grant cookie only in memory, alongside (never instead of) the bearer token.
+Closing the app process requires unlocking again. Android Auto directs you to
+unlock on the phone while parked.
+
+Use **Lock folder** to relock the folder and its descendants. Relocking or
+changing PIN protection stops playback and clears the queue, metadata/artwork
+caches, and offline audio on this device so delivered data cannot bypass the new
+lock. If a folder was unlocked during an earlier process, its delivered cache and
+saved queue are also discarded at the next startup. Refresh reconciles locks
+changed elsewhere. Folder PINs only control browsing/access: they do not encrypt
+folder contents or replace private-playlist ownership checks.
+
+In **Edit playlist**, owners can **Load server addresses**, make the playlist
+private, and enable **Tertiary address only** when the server has configured a
+tertiary origin. The playlist disappears at other addresses after saving; the
+tertiary address is also required to change an existing tertiary-only playlist.
+Under **Settings > Server > Private library access**, load the primary, secondary,
+and tertiary addresses and select one. Switching signs out locally and requires
+a separate sign-in there; credentials and folder grants are never forwarded.
+LAN-first media routing does not grant access to restricted media at another origin.
+
+Administrators can use **Load locked folders** in that same settings section,
+then confirm **Clear folder PIN** to recover a forgotten PIN. This removes only
+the selected folder lock, not nested locks, playlist privacy, encryption, or
+media files; it does not grant administrators access to another owner's private
+playlists. Older servers continue to support the existing privacy controls, but
+do not provide the new access endpoints.
+
 ## Permissions and Background Playback
 
 | Permission | Purpose |

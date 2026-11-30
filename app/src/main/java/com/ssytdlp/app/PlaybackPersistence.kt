@@ -44,8 +44,8 @@ internal class PlaybackPersistence(
             player.currentPosition.coerceAtLeast(0), player.shuffleModeEnabled, player.repeatMode), synchronous)
     }
 
-    fun close() {
-        save(synchronous = true)
+    fun close(save: Boolean = true) {
+        if (save) save(synchronous = true)
         player.removeListener(listener)
     }
 }

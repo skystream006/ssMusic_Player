@@ -131,6 +131,14 @@ internal class AudioCache(
         return handles.mapNotNull { it.invalidate(uri) }
     }
 
+    @Synchronized fun clearAccess() {
+        entries.values.forEach { it.discard = true }
+        handles.toList().forEach { it.close() }
+        directory.listFiles()?.filter { it.name !in entries }?.forEach {
+            SimpleCache.delete(it, database)
+        }
+    }
+
     @Synchronized fun acquire(owner: Account, upstream: Call.Factory): Handle {
         val valid = account?.let {
             it.owner() == owner.owner() && it.session.token == owner.session.token

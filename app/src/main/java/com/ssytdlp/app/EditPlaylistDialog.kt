@@ -43,6 +43,7 @@ internal fun EditPlaylistDialog(model: MusicViewModel, entry: LibraryEntry, play
     val enabled = !model.busy && !playlist.active
     var name by rememberSaveable(playlist.id) { mutableStateOf(playlist.playlistTitle) }
     var isPrivate by rememberSaveable(playlist.id) { mutableStateOf(playlist.isPrivate) }
+    var tertiaryOnly by rememberSaveable(playlist.id) { mutableStateOf(playlist.tertiaryOnly) }
     var parentId by rememberSaveable(playlist.id) { mutableStateOf(entry.parentId) }
     var locationEdited by rememberSaveable(playlist.id) { mutableStateOf(false) }
     var choosingLocation by remember { mutableStateOf(false) }
@@ -53,7 +54,8 @@ internal fun EditPlaylistDialog(model: MusicViewModel, entry: LibraryEntry, play
     }
     val locations = playlistLocations(model.library.library.entries)
     val dirty = (canRename && name.trim() != playlist.playlistTitle) ||
-        (canChangePrivacy && isPrivate != playlist.isPrivate) || parentId != entry.parentId
+        (canChangePrivacy && (isPrivate != playlist.isPrivate || tertiaryOnly != playlist.tertiaryOnly)) ||
+        parentId != entry.parentId
     val validName = isValidPlaylistTitle(name)
     val uriHandler = LocalUriHandler.current
     AlertDialog(onDismissRequest = { if (!model.busy) dismiss() }, title = { Text("Edit playlist") }, text = {
@@ -62,9 +64,25 @@ internal fun EditPlaylistDialog(model: MusicViewModel, entry: LibraryEntry, play
                 modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = enabled && canRename,
                 isError = canRename && !validName)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(if (canChangePrivacy) isPrivate else playlist.isPrivate, { isPrivate = it },
+                Checkbox(if (canChangePrivacy) isPrivate else playlist.isPrivate,
+                    { isPrivate = it; if (!it) tertiaryOnly = false },
                     enabled = enabled && canChangePrivacy)
                 Text("Make private")
+            }
+            Text("Private playlists are owner-only and encrypted at rest by the server. " +
+                "The app streams them normally over HTTPS; a folder PIN alone does not encrypt files.")
+            if (canChangePrivacy) {
+                if (playlist.tertiaryOnly || model.serverOrigins?.tertiary != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(tertiaryOnly, { tertiaryOnly = it },
+                        enabled = enabled && isPrivate &&
+                            (playlist.tertiaryOnly || model.serverOrigins?.tertiary != null))
+                    Text("Tertiary address only")
+                }
+                if (model.serverOrigins == null) TextButton(onClick = model::loadServerOrigins,
+                    enabled = enabled) { Text("Load server addresses") }
+                else if (model.serverOrigins?.tertiary == null) Text("No tertiary address is configured on this server.")
+                if (tertiaryOnly) Text("This playlist is only accessible at the server's tertiary HTTPS address. " +
+                    "If you are using another address it will disappear here after saving. Sign in there separately.")
             }
             Text("Location", style = MaterialTheme.typography.labelLarge)
             OutlinedButton(onClick = { choosingLocation = true }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
@@ -83,7 +101,8 @@ internal fun EditPlaylistDialog(model: MusicViewModel, entry: LibraryEntry, play
         }
     }, confirmButton = {
         TextButton(onClick = {
-            model.savePlaylist(playlist.id, name, isPrivate, parentId, move = locationEdited)
+            model.savePlaylist(playlist.id, name, isPrivate, parentId, move = locationEdited,
+                tertiaryOnly = tertiaryOnly.takeIf { it != playlist.tertiaryOnly })
         }, enabled = enabled && (!canRename || validName)) { Text("Save changes") }
     }, dismissButton = { TextButton(onClick = dismiss, enabled = !model.busy) { Text("Cancel") } })
     if (choosingLocation) DestinationDialog("Location", locations, { choosingLocation = false }) {
