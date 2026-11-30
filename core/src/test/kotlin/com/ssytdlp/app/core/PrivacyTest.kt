@@ -7,6 +7,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PrivacyTest {
+    @Test fun `folder locks and tertiary restrictions survive catalog serialization without inferring encryption`() {
+        val catalog = ApiJson.decodeFromString<Library>("""{
+            "entries":[{"id":"folder","type":"folder","private":true,"locked":true},
+                {"id":"mix","type":"playlist","private":true,"tertiaryOnly":true}],
+            "playlists":[{"id":"mix","private":true,"tertiaryOnly":true,"initiatedBy":{"id":"owner"}}]
+        }""")
+        assertTrue(catalog.entries.first().locked)
+        assertTrue(catalog.entries.last().tertiaryOnly)
+        assertTrue(catalog.playlists.single().tertiaryOnly)
+        assertTrue(catalog.playlists.single().canChangePrivacy(User("owner")))
+        assertFalse(catalog.playlists.single().canChangePrivacy(User("admin", role = "admin")))
+        assertEquals(catalog, ApiJson.decodeFromString<Library>(ApiJson.encodeToString(catalog)))
+        assertFalse(ApiJson.decodeFromString<LibraryEntry>("""{"id":"old","type":"folder"}""").locked)
+        assertFalse(ApiJson.decodeFromString<LibraryPlaylist>("""{"id":"old"}""").tertiaryOnly)
+    }
+
     @Test fun `legacy payloads default to public without inventing privacy ownership`() {
         val track = ApiJson.decodeFromString<Track>("""{"name":"song.mp3"}""")
         val job = ApiJson.decodeFromString<Job>("""{"id":"source"}""")

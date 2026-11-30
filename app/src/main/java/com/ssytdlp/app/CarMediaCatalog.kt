@@ -111,7 +111,7 @@ internal class CarMediaCatalog(
             }
             source.startsWith(TRACKS) -> {
                 val id = source.removePrefix(TRACKS)
-                loadLibrary().entry(id)
+                require(!loadLibrary().entry(id).locked) { "When parked, unlock this folder on your phone." }
                 loadTracks(id, "")
             }
             else -> throw IllegalArgumentException("Unknown song collection.")
@@ -127,7 +127,7 @@ internal class CarMediaCatalog(
         requireNotNull(entries.find { it.id == id }) { "This library entry is no longer available." }
 
     private fun Library.entryItem(entry: LibraryEntry): MediaItem = if (entry.type == "folder") {
-        folder(FOLDER + entry.id, entry.name)
+        folder(FOLDER + entry.id, entry.name + if (entry.locked) " (Locked - unlock on phone)" else "")
     } else {
         val playlist = playlists.find { it.id == entry.id }
         val title = playlist?.playlistTitle.orEmpty().ifBlank { entry.name }
@@ -140,7 +140,9 @@ internal class CarMediaCatalog(
         parent == LIBRARY || parent.startsWith(FOLDER) -> {
             val library = loadLibrary()
             val folderId = if (parent == LIBRARY) null else parent.removePrefix(FOLDER).also {
-                require(library.entry(it).type == "folder") { "Not a library folder." }
+                val entry = library.entry(it)
+                require(entry.type == "folder") { "Not a library folder." }
+                require(!entry.locked) { "When parked, unlock this folder on your phone." }
             }
             buildList {
                 if (folderId != null) add(folder(TRACKS + folderId, "All music in this folder"))

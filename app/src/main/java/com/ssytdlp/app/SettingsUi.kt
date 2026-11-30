@@ -149,6 +149,7 @@ fun SettingsScreen(model: MusicViewModel, download: (String, String) -> Unit, on
         DeviceSettings()
         HorizontalDivider()
         CollapsibleSettingsSection("Server", defaultExpanded = false) {
+            ProtectedLibrarySettings(model, admin = account.user.role == "admin")
             LanPlaybackSetting(lanPlayback?.origin, lanPlayback?.account?.user?.name, model.signingIn,
                 model::configureLanPlayback, onSignIn = {
                     model.beginLanLogin()?.let { url ->

@@ -57,9 +57,13 @@ class ServerApi(
             lanPlaybackRouter = LanPlaybackRouter({ sessions.account.value }, { sessions.lanPlayback.value },
                 sessions.wifiNetwork::current, { sessions.clearLanSession(it) })) {
         trackArtworkCache.observeAccount(sessions.account)
+        folderAccessCookies.observeAccount(sessions.account)
     }
 
     internal val trackArtworkCache = TrackArtworkCache(currentAccount, { owner, path -> artwork(path, owner) })
+    private val folderAccessCookies = FolderAccessCookies(currentAccount)
+
+    internal fun clearFolderAccess() = folderAccessCookies.clear()
 
     private val transport = client.newBuilder()
         .addInterceptor { chain ->
@@ -87,10 +91,11 @@ class ServerApi(
         try { ServerResource.resolve(account.origin, chain.request().url.toString()) }
         catch (_: IllegalArgumentException) { throw IOException("Refused a request outside the selected server.") }
         val response = chain.proceed(chain.request().newBuilder()
+            .tag(RequestOwner::class.java, RequestOwner(account))
             .header("Authorization", "Bearer ${account.session.token}").header("User-Agent", "ssMusicPlayer/1.0 Android").build())
         if (response.code == 401) clearAccount(account.session.token)
         response
-    }.build()
+    }.addInterceptor(folderAccessCookies).build()
 
     private val playbackClient = authenticatedClient.newBuilder().apply {
         lanPlaybackRouter?.let(::addInterceptor)

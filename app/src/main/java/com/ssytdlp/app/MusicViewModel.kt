@@ -186,6 +186,10 @@ internal fun Track.withReplacedFile(file: Track): Track = when {
 internal data class PlaylistSaveResult(val id: String, val error: String? = null)
 internal data class PlaylistCreationResult(val error: String? = null)
 internal data class PlaylistEditTarget(val id: String, val account: Account)
+internal data class FolderAccessTarget(
+    val account: Account, val entry: LibraryEntry? = null, val parentId: String? = null,
+    val unlock: Boolean = false, val onUnlocked: () -> Unit = {}
+)
 internal data class QueuePlaylistDraft(
     val account: Account, val tracks: List<Track>, val job: Job? = null,
     val error: String? = null, val saved: Boolean = false
@@ -250,6 +254,14 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
         private set
     internal var playlistEditTarget by mutableStateOf<PlaylistEditTarget?>(null)
         private set
+    internal var folderAccessTarget by mutableStateOf<FolderAccessTarget?>(null)
+        private set
+    internal var folderAccessError by mutableStateOf<String?>(null)
+        private set
+    internal var serverOrigins by mutableStateOf<ServerOrigins?>(null)
+        private set
+    internal var folderPins by mutableStateOf<List<FolderPin>?>(null)
+        private set
     internal var queuePlaylistDraft by mutableStateOf<QueuePlaylistDraft?>(null)
         private set
     private var playlistReloadRequired = false
@@ -308,6 +320,10 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
                 playlistSaveResult = null
                 playlistCreationResult = null
                 playlistEditTarget = null
+                folderAccessTarget = null
+                folderAccessError = null
+                serverOrigins = null
+                folderPins = null
                 queuePlaylistDraft = null
                 playlistReloadRequired = false
                 if (account == null) {
@@ -572,6 +588,10 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
     fun message(text: String?) { notice = text }
 
     fun selectLibrary(entryId: String?) {
+        library.library.entries.find { it.id == entryId && it.locked }?.let {
+            openFolderAccess(it, unlock = true)
+            return
+        }
         library = library.copy(selectedId = entryId, page = 1, search = "", tracks = TrackPage(), allPagesLoaded = false)
         sessions.account.value?.let { sessions.playback.saveSelectedLibrary(it, entryId) }
         refreshTracks()
@@ -616,6 +636,11 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
                 } while (true)
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
+                if (error is ApiException && error.status == 423) {
+                    error.payload?.get("folderId")?.jsonPrimitive?.contentOrNull?.let { id ->
+                        library.library.entries.find { it.id == id }?.let { openFolderAccess(it, unlock = true) }
+                    }
+                }
                 message(error.message ?: "Unable to load music.")
             } finally { library = library.copy(loading = false) }
         }
@@ -625,6 +650,10 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
         val account = sessions.account.value ?: return
         val result = ApiJson.decodeFromJsonElement<Library>(api.request("/api/library"))
         if (sessions.account.value != account) return
+        val previouslyUnlocked = library.library.entries.filter { it.type == "folder" && it.isPrivate && !it.locked }
+        if (previouslyUnlocked.any { before -> result.entries.none { it.id == before.id && !it.locked } }) {
+            resetDeliveredLibrary()
+        }
         library = library.withLibrary(result)
         sessions.playback.saveSelectedLibrary(account, library.selectedId)
     }
@@ -767,6 +796,124 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
 
     fun createFolder(name: String, parentId: String?) = mutate("/api/library/entries", json(
         "action" to "create-folder", "id" to UUID.randomUUID().toString(), "name" to name.trim(), "parentId" to parentId))
+
+    internal fun openFolderAccess(entry: LibraryEntry? = null, parentId: String? = null,
+        unlock: Boolean = false, onUnlocked: () -> Unit = {}) {
+        val account = sessions.account.value ?: return
+        if (busy || account.user.isShared) return
+        folderAccessError = null
+        folderAccessTarget = FolderAccessTarget(account, entry, parentId, unlock, onUnlocked)
+    }
+
+    internal fun closeFolderAccess() { if (!busy) folderAccessTarget = null }
+
+    internal fun saveFolderAccess(name: String, isPrivate: Boolean, pin: String) = launchAction {
+        val target = folderAccessTarget ?: return@launchAction
+        try {
+            require(sameAccount(target.account) && sessions.account.value?.user?.isShared == false) {
+                "Reopen the folder from the current account."
+            }
+            require(target.entry == null || target.entry.type == "folder") { "Select a folder." }
+            if (target.unlock || isPrivate && (pin.isNotEmpty() || target.entry?.isPrivate != true)) {
+                require(isValidFolderPin(pin)) { "Use a PIN of 6 to 12 digits." }
+            }
+            val result = if (target.unlock) {
+                sessions.noteFolderAccess()
+                api.request("/api/library/folders/${encode(requireNotNull(target.entry).id)}/unlock",
+                    "POST", json("pin" to pin))
+            } else {
+                require(isValidPlaylistTitle(name)) { "Enter a folder name of 1 to 200 characters without control characters." }
+                if (isPrivate) sessions.noteFolderAccess()
+                if (isPrivate != (target.entry?.isPrivate == true) || isPrivate && pin.isNotEmpty()) {
+                    resetDeliveredLibrary()
+                }
+                api.request("/api/library/entries", "POST", buildJsonObject {
+                    put("version", library.library.version)
+                    put("action", if (target.entry == null) "create-folder" else "update-folder")
+                    put("id", target.entry?.id ?: UUID.randomUUID().toString())
+                    put("name", name.trim())
+                    put("parentId", (target.entry?.parentId ?: target.parentId)?.let(::JsonPrimitive) ?: JsonNull)
+                    put("private", isPrivate)
+                    if (isPrivate && pin.isNotEmpty()) put("pin", pin)
+                })
+            }
+            val updated = ApiJson.decodeFromJsonElement<Library>(result)
+            trackRequest?.cancel()
+            library = library.withLibrary(updated).copy(tracks = TrackPage())
+            folderAccessTarget = null
+            if (target.unlock) target.onUnlocked()
+            refreshTracks()
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            if (sameAccount(target.account)) folderAccessError = error.message ?: "Unable to change folder access."
+            throw error
+        }
+    }
+
+    internal fun lockFolder(entry: LibraryEntry) = launchAction {
+        require(sessions.account.value?.user?.isShared == false && entry.type == "folder" && entry.isPrivate) {
+            "Only your own PIN folders can be locked."
+        }
+        // Clear delivered data even if the request is interrupted after the server relocks.
+        resetDeliveredLibrary()
+        val result = api.request("/api/library/folders/${encode(entry.id)}/unlock", "DELETE")
+        library = library.withLibrary(ApiJson.decodeFromJsonElement(result))
+        refreshTracks()
+        message("Folder locked. The queue and local media cache were cleared.")
+    }
+
+    private fun resetDeliveredLibrary() {
+        trackRequest?.cancel()
+        reorderRequest?.cancel()
+        songRequests.values.toList().forEach { it.cancel() }
+        songRequests.clear()
+        songPreviews.clear()
+        pendingSongs = emptySet()
+        pendingReorders.clear()
+        recoveringSongOrder = false
+        transcriptionGeneration++
+        sessions.resetLibraryAccess()
+        api.trackArtworkCache.clear()
+        metadataCache.setOwner(null)
+        metadata = null
+        metadataError = null
+        metadataReady.value = null
+        metadataGeneration.value++
+        jobs = emptyList()
+        library = LibraryState(library = Library(version = library.library.version), selectedId = library.selectedId,
+            search = library.search, pageSize = library.pageSize, sort = library.sort)
+    }
+
+    internal fun loadServerOrigins() = launchAction {
+        val result = ApiJson.decodeFromJsonElement<ServerOrigins>(api.request("/api/auth/passkeys/origins"))
+        listOfNotNull(result.primary, result.secondary, result.tertiary).forEach(AuthProtocol::normalizeOrigin)
+        serverOrigins = result
+    }
+
+    internal fun useServerAddress(origin: String) = launchAction {
+        require(origin in listOfNotNull(serverOrigins?.primary, serverOrigins?.secondary, serverOrigins?.tertiary)) {
+            "Load the server addresses before selecting one."
+        }
+        val normalized = AuthProtocol.normalizeOrigin(origin)
+        api.clearFolderAccess()
+        sessions.clear()
+        app.serverConfig.set(normalized)
+    }
+
+    internal fun loadFolderPins() = launchAction {
+        require(sessions.account.value?.user?.role == "admin") { "Administrator access is required." }
+        folderPins = ApiJson.decodeFromJsonElement<FolderPins>(api.request("/api/admin/folder-pins")).folders
+    }
+
+    internal fun clearFolderPin(folder: FolderPin) = launchAction {
+        require(sessions.account.value?.user?.role == "admin") { "Administrator access is required." }
+        resetDeliveredLibrary()
+        api.request("/api/admin/folder-pins/${encode(folder.userId)}/${encode(folder.folderId)}", "DELETE")
+        folderPins = null
+        loadLibrary()
+        refreshTracks()
+        message("Folder PIN cleared. Nested locks and playlist privacy are unchanged.")
+    }
 
     internal fun clearPlaylistCreationResult() { playlistCreationResult = null }
 
@@ -987,11 +1134,15 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
         message(if (value) "Playlist is private. Only the owner can access it." else "Playlist is no longer private.")
     }
 
-    private suspend fun updatePlaylistPrivacy(playlist: LibraryPlaylist, value: Boolean) {
+    private suspend fun updatePlaylistPrivacy(playlist: LibraryPlaylist, value: Boolean, tertiaryOnly: Boolean? = null) {
         transcriptionGeneration++
         trackRequest?.cancel()
+        if (tertiaryOnly == true && !playlist.tertiaryOnly) resetDeliveredLibrary()
         val updated = ApiJson.decodeFromJsonElement<Library>(api.request(
-            "/api/library/playlists/${encode(playlist.id)}/privacy", "PATCH", json("private" to value)))
+            "/api/library/playlists/${encode(playlist.id)}/privacy", "PATCH", buildJsonObject {
+                put("private", value)
+                tertiaryOnly?.let { put("tertiaryOnly", it) }
+            }))
         library = library.withLibrary(updated)
         updated.jobs.find { it.id == playlist.jobId }?.let { job ->
             jobs = jobs.map { if (it.id == job.id) job else it }
@@ -1009,7 +1160,8 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
     internal fun closePlaylistEditor() { playlistEditTarget = null }
 
     fun savePlaylist(id: String, title: String, isPrivate: Boolean, parentId: String?,
-        onSuccess: () -> Unit = {}, onError: (String) -> Unit = {}, move: Boolean = false) = launchAction {
+        onSuccess: () -> Unit = {}, onError: (String) -> Unit = {}, move: Boolean = false,
+        tertiaryOnly: Boolean? = null) = launchAction {
         val account = sessions.account.value
         playlistSaveResult = null
         try {
@@ -1024,6 +1176,11 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
             val playlist = library.library.playlists.find { it.id == id }
             require(entry != null && playlist != null) { "Playlist not found." }
             require(!playlist.active) { "Wait for the playlist's active job to finish." }
+            val deferTertiary = playlist.canChangePrivacy(user) && tertiaryOnly == true && !playlist.tertiaryOnly
+            if (deferTertiary) {
+                require(isPrivate) { "Tertiary-only access requires a private playlist." }
+                require(!serverOrigins?.tertiary.isNullOrBlank()) { "Load a configured tertiary address first." }
+            }
             if (!entry.protected && playlist.canRename(user)) {
                 val name = title.trim()
                 require(isValidPlaylistTitle(name)) {
@@ -1035,8 +1192,10 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
                     jobs = jobs.map { if (it.id == job.id) job else it }
                 }
             }
-            if (playlist.canChangePrivacy(user) && isPrivate != playlist.isPrivate) {
-                updatePlaylistPrivacy(playlist, isPrivate)
+            if (!deferTertiary && playlist.canChangePrivacy(user) && (isPrivate != playlist.isPrivate ||
+                    tertiaryOnly != null && tertiaryOnly != playlist.tertiaryOnly)) {
+                require(tertiaryOnly != true || isPrivate) { "Tertiary-only access requires a private playlist." }
+                updatePlaylistPrivacy(playlist, isPrivate, tertiaryOnly)
             }
             loadLibrary()
             require(sessions.account.value == account) { "Account changed. Reopen the playlist editor." }
@@ -1050,6 +1209,16 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
                     "version" to library.library.version, "action" to "move", "id" to id,
                     "parentId" to parentId, "targetId" to null, "after" to false)))
                 library = library.withLibrary(library.library.copy(version = moved.version, entries = moved.entries))
+            }
+            // Enabling this at another origin hides the playlist; finish location/name edits first.
+            if (deferTertiary) {
+                updatePlaylistPrivacy(playlist, isPrivate, tertiaryOnly)
+                if (library.library.entries.none { it.id == id }) {
+                    playlistSaveResult = PlaylistSaveResult(id)
+                    onSuccess()
+                    message("Playlist restricted to the tertiary address. Sign in there to access it.")
+                    return@launchAction
+                }
             }
             refreshTracks()
             playlistSaveResult = PlaylistSaveResult(id)
@@ -1502,6 +1671,8 @@ internal fun normalizeLyricsTextScale(scale: Float): Float =
 
 internal fun isValidPlaylistTitle(title: String): Boolean =
     title.trim().let { it.length in 1..200 && it.none { char -> char < ' ' || char == '\u007f' } }
+
+internal fun isValidFolderPin(pin: String): Boolean = pin.length in 6..12 && pin.all { it in '0'..'9' }
 
 internal const val INACTIVE_TRANSCRIPTION_MESSAGE =
     "Transciption service is currently inactive. Refresh the app when transcription service is available"

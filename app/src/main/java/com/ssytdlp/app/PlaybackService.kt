@@ -32,6 +32,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -56,6 +57,7 @@ class PlaybackService : MediaLibraryService() {
         )
         val app = application as MusicApplication
         var owner = app.sessions.account.value
+        var access = app.sessions.libraryAccess.value
         val callback = CarMediaSessionCallback(this, app.api, scope).apply { setAccount(owner) }
         val openApp = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -79,19 +81,22 @@ class PlaybackService : MediaLibraryService() {
             app.uiActivity.resumed.collectLatest { resumed -> if (!resumed) persistence?.save() }
         }
         scope.launch {
-            app.sessions.account.distinctUntilChangedBy { it.playbackIdentity() }.collect { next ->
-                if (next.playbackIdentity() != owner.playbackIdentity()) {
+            combine(app.sessions.account.distinctUntilChangedBy { it.playbackIdentity() },
+                app.sessions.libraryAccess) { account, revision -> account to revision }.collect { (next, revision) ->
+                if (next.playbackIdentity() != owner.playbackIdentity() || revision != access) {
                     // A car can remain bound across phone sign-in/sign-out. Never reuse the old
                     // player's data-source factory or hand its in-flight work the new credentials.
                     callback.setAccount(next)
                     val previous = library.player
-                    persistence?.close()
+                    persistence?.close(save = revision == access)
                     persistence = null
+                    if (revision != access) app.sessions.playback.clearPlayback()
                     previous.stop()
                     previous.clearMediaItems()
                     audioCache?.close()
                     playing.value = false
                     owner = next
+                    access = revision
                     library.player = createPlayer(app, next, callback)
                     callback.updateVideoAction(library)
                     previous.release()

@@ -54,7 +54,8 @@ class AudioCacheTest {
     private val leases = mutableListOf<AudioCache.Handle>()
     private val bytes = ByteArray(4096) { (it % 251).toByte() }
     private val root get() = File(context.noBackupFilesDir, "audio")
-    private fun uri(path: String = "/api/stream/song") = Uri.parse(server.url(path).toString())
+    private fun uri(path: String = "/api/stream/song") =
+        Uri.parse(server.url(path).newBuilder().host("localhost").build().toString())
 
     @Before fun setup() {
         context = ApplicationProvider.getApplicationContext()
@@ -71,7 +72,7 @@ class AudioCacheTest {
             override fun dispatch(request: RecordedRequest): MockResponse = response(request)
         }
         server.start()
-        account = Account(server.url("/").toString().trimEnd('/'), User("listener"),
+        account = Account(server.url("/").newBuilder().host("localhost").build().toString().trimEnd('/'), User("listener"),
             Session("test-session", "2100-01-01T00:00:00Z"))
         cache = AudioCache(context).apply { setAccount(account) }
     }
@@ -162,6 +163,18 @@ class AudioCacheTest {
         assertEquals(1, server.requestCount)
         assertArrayEquals(bytes.copyOfRange(800, 1200), read(lease(), position = 800, length = 400))
         assertEquals(1, server.requestCount)
+    }
+
+    @Test fun `relocking revokes existing cache leases and removes delivered media for the same account`() {
+        val handle = lease()
+        fill(handle)
+        assertEquals(bytes.size.toLong(), runBlocking { cache.usedBytes() })
+        cache.clearAccess()
+        assertThrows(IOException::class.java) { read(handle) }
+        assertEquals(0L, runBlocking { cache.usedBytes() })
+        val replacement = lease()
+        assertArrayEquals(bytes, read(replacement))
+        assertEquals(2, server.requestCount)
     }
 
     @Test fun `partial prefix and cached seek range are reused while only holes are fetched`() = runBlocking {

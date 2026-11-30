@@ -98,6 +98,135 @@ class PlaylistEditingTest {
     }
 
     @Config(qualifiers = "w320dp-h800dp")
+    @Test fun lockedFolderPromptsForPinRetriesErrorsAndEntersAfterUnlock() {
+        val locked = folders.first().copy(isPrivate = true, locked = true)
+        catalog.set(catalog.get().copy(entries = listOf(entry, locked)))
+        val attempts = AtomicInteger()
+        startModel { request ->
+            if (request.url.encodedPath == "/api/library/folders/parent/unlock") {
+                if (attempts.incrementAndGet() == 1) 403 to """{"error":"Incorrect folder PIN."}"""
+                else {
+                    val updated = catalog.get().copy(entries = listOf(entry, locked.copy(locked = false)))
+                    catalog.set(updated)
+                    200 to ApiJson.encodeToString(updated)
+                }
+            } else null
+        }
+        lateinit var browsing: LibraryBrowsingState
+        compose.setContent { MusicTheme {
+            browsing = rememberLibraryBrowsingState(model.library)
+            LibraryBrowser(model, browsing) {}
+            FolderAccessEditor(model)
+        } }
+        compose.onNodeWithText("Collection").performClick()
+        assertNull(browsing.parent)
+        compose.onNodeWithText("Unlock").assertIsNotEnabled()
+        compose.onNodeWithText("PIN").performTextInput("12345")
+        compose.onNodeWithText("Unlock").assertIsNotEnabled()
+        compose.onNodeWithText("PIN").performTextReplacement("123456")
+        compose.onNodeWithText("Unlock").performClick()
+        waitFor { !model.busy }
+        compose.onNodeWithText("Incorrect folder PIN.").assertIsDisplayed()
+        compose.onNodeWithText("Unlock").performClick()
+        waitFor { !model.busy && model.folderAccessTarget == null }
+        assertEquals("parent", browsing.parent)
+        assertEquals(2, attempts.get())
+        val sent = requests.filter { it.method == "POST" }
+        assertTrue(sent.all { body(it) == json("pin" to "123456") })
+    }
+
+    @Config(qualifiers = "w320dp-h800dp")
+    @Test fun newPinFolderValidatesConfirmationAndSendsPrivateWithoutSavingPinInCatalog() {
+        startModel { request ->
+            if (request.url.encodedPath == "/api/library/entries") 200 to ApiJson.encodeToString(catalog.get())
+            else null
+        }
+        compose.runOnUiThread { model.openFolderAccess(parentId = "parent") }
+        compose.setContent { MusicTheme { FolderAccessEditor(model) } }
+        compose.onNodeWithText("Folder name").performTextInput("Hidden folder")
+        compose.onNode(isToggleable()).performClick()
+        compose.onNodeWithText("PIN", substring = false).performTextInput("123456")
+        compose.onNodeWithText("Confirm PIN").performTextInput("654321")
+        compose.onNodeWithText("Save folder").assertIsNotEnabled()
+        compose.onNodeWithText("Confirm PIN").performTextReplacement("123456")
+        compose.onNodeWithText("Save folder").performClick()
+        waitFor { !model.busy && model.folderAccessTarget == null }
+        val payload = body(requests.single { it.method == "POST" })
+        assertEquals("create-folder", payload.getValue("action").jsonPrimitive.content)
+        assertEquals("parent", payload.getValue("parentId").jsonPrimitive.content)
+        assertEquals("Hidden folder", payload.getValue("name").jsonPrimitive.content)
+        assertEquals(true, payload.getValue("private").jsonPrimitive.boolean)
+        assertEquals("123456", payload.getValue("pin").jsonPrimitive.content)
+    }
+
+    @Test fun relockingClearsDeliveredLibraryEvenWhenTheServerResponseIsLost() {
+        val unlocked = folders.first().copy(isPrivate = true)
+        catalog.set(catalog.get().copy(entries = listOf(entry, unlocked)))
+        startModel { request ->
+            if (request.url.encodedPath == "/api/library/folders/parent/unlock")
+                503 to """{"error":"Connection interrupted"}""" else null
+        }
+        compose.runOnUiThread {
+            state.value = model.library.withAllTracks(TrackPage(files = reorderSongs()))
+            model.lockFolder(unlocked)
+        }
+        waitFor { !model.busy }
+        assertTrue(model.library.tracks.files.isEmpty())
+        assertTrue(model.library.ratings.isEmpty())
+        assertTrue(model.library.library.entries.isEmpty())
+        assertTrue(application.sessions.libraryAccess.value > 0)
+        assertEquals("DELETE", requests.single().method)
+        assertEquals("Connection interrupted", model.notice)
+    }
+
+    @Test fun tertiaryOnlyPrivacyUsesServerAddressesAndAcceptsAHiddenPlaylistAfterSaving() {
+        startModel { request ->
+            when (request.url.encodedPath) {
+                "/api/auth/passkeys/origins" -> 200 to
+                    """{"primary":"https://primary.example","secondary":null,"tertiary":"https://private.example"}"""
+                privacyPath -> {
+                    val updated = catalog.get().copy(entries = folders, playlists = emptyList(), jobs = emptyList())
+                    catalog.set(updated)
+                    200 to ApiJson.encodeToString(updated)
+                }
+                else -> null
+            }
+        }
+        compose.runOnUiThread { model.loadServerOrigins() }
+        waitFor { !model.busy }
+        compose.runOnUiThread {
+            model.savePlaylist(entry.id, playlist.playlistTitle, true, null, tertiaryOnly = true)
+        }
+        waitFor { !model.busy }
+        assertNull(model.playlistSaveResult?.error)
+        assertEquals(json("private" to true, "tertiaryOnly" to true),
+            body(requests.single { it.url.encodedPath == privacyPath }))
+        assertFalse(model.library.library.entries.any { it.id == entry.id })
+        assertTrue(model.notice.orEmpty().contains("tertiary address"))
+    }
+
+    @Test fun adminPinRecoveryEncodesBothOwnersAndFolderIdsAndAcceptsNoContent() {
+        val folder = FolderPin("owner /?#", "folder /?#", "Owner", "Folder")
+        startModel(user = User("admin", role = "admin")) { request ->
+            when {
+                request.url.encodedPath == "/api/admin/folder-pins" ->
+                    200 to ApiJson.encodeToString(FolderPins(listOf(folder)))
+                request.method == "DELETE" -> 204 to ""
+                else -> null
+            }
+        }
+        compose.runOnUiThread { model.loadFolderPins() }
+        waitFor { !model.busy }
+        assertEquals(listOf(folder), model.folderPins)
+        compose.runOnUiThread { model.clearFolderPin(folder) }
+        waitFor { !model.busy && !model.library.loading }
+        assertEquals(listOf("api", "admin", "folder-pins", folder.userId, folder.folderId),
+            requests.single { it.method == "DELETE" }.url.pathSegments)
+        assertNull(model.folderPins)
+        assertTrue(model.notice.orEmpty().contains("Nested locks"))
+    }
+
+    @Config(qualifiers = "w320dp-h800dp")
     @Test fun newPlaylistButtonCreatesAnEmptyPlaylistAndSelectsIt() {
         startModel()
         var dismissed = false

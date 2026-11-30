@@ -512,7 +512,16 @@ class PrivacyActionsTest {
         }
         compose.runOnIdle { currentEntry.value = LibraryEntry("folder", "folder", "Folder") }
         openMenu("Options for Folder")
-        assertMenuOrder(listOf("Move to folder", "Remove folder", "Rename"))
+        assertMenuOrder(listOf("Folder access", "Move to folder", "Remove folder", "Rename"))
+        compose.runOnIdle { currentEntry.value = currentEntry.value.copy(isPrivate = true) }
+        assertMenuOrder(listOf("Folder access", "Lock folder", "Move to folder", "Remove folder", "Rename"))
+        compose.onNodeWithText("Lock folder").performClick()
+        compose.onNode(isPopup()).assertDoesNotExist()
+        compose.onNodeWithText("Lock folder?").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.runOnIdle { currentEntry.value = currentEntry.value.copy(locked = true) }
+        openMenu("Options for Folder")
+        assertMenuOrder(listOf("Move to folder", "Remove folder", "Rename", "Unlock folder"))
         assertTrue(drainRequests().isEmpty())
     }
 

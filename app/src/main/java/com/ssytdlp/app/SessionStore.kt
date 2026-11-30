@@ -39,6 +39,31 @@ class SessionStore(context: Context) {
     internal val artworkCache = MetadataArtworkCache().apply { setAccount(mutableAccount.value) }
     internal val audioCache = AudioCache(context, maxBytes = offlineCacheSize.value.bytes, onSessionExpired = { clear(it) })
         .apply { setAccount(mutableAccount.value) }
+    private val mutableLibraryAccess = MutableStateFlow(0L)
+    internal val libraryAccess = mutableLibraryAccess.asStateFlow()
+
+    init {
+        // Folder cookies intentionally live only in memory. Do not restore their delivered media.
+        if (settings.getBoolean("folder_access_used", false)) {
+            resetLibraryAccess()
+            check(settings.edit().putBoolean("folder_access_used", false).commit()) {
+                "Unable to reset folder access state."
+            }
+        }
+    }
+
+    internal fun noteFolderAccess() {
+        check(settings.edit().putBoolean("folder_access_used", true).commit()) {
+            "Unable to save folder access state."
+        }
+    }
+
+    internal fun resetLibraryAccess() {
+        audioCache.clearAccess()
+        playback.clearPlayback()
+        artworkCache.clear()
+        mutableLibraryAccess.value++
+    }
 
     @Synchronized internal fun chooseOfflineCacheSize(size: OfflineCacheSize) {
         audioCache.setMaxBytes(size.bytes)
@@ -111,6 +136,7 @@ class SessionStore(context: Context) {
         playback.setAccount(null)
         artworkCache.setAccount(null)
         audioCache.setAccount(null)
+        settings.edit().putBoolean("folder_access_used", false).apply()
         mutableAccount.value = null
     }
 
