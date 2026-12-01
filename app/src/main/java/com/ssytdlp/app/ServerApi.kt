@@ -29,10 +29,18 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okio.buffer
 import okio.source
+import okio.BufferedSink
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 class ApiException(val status: Int, message: String, val payload: JsonObject? = null) : IOException(message)
+
+private fun RequestBody.nonReplayable(): RequestBody = if (isOneShot()) this else object : RequestBody() {
+    override fun contentType() = this@nonReplayable.contentType()
+    override fun contentLength() = this@nonReplayable.contentLength()
+    override fun isOneShot() = true
+    override fun writeTo(sink: BufferedSink) = this@nonReplayable.writeTo(sink)
+}
 
 internal fun shouldLogApiStatus(account: Account?, path: String): Boolean =
     account?.user?.isShared != true ||
@@ -51,6 +59,7 @@ class ServerApi(
     private val lanPlaybackRouter: okhttp3.Interceptor? = null
 ) {
     internal class RequestOwner(val account: Account)
+    internal class RequestSession(val account: Account)
 
     constructor(sessions: SessionStore, uiActivity: UiActivityGate? = null) :
         this({ sessions.account.value }, { sessions.clear(it) }, uiActivity = uiActivity,
@@ -93,20 +102,20 @@ class ServerApi(
         val response = chain.proceed(chain.request().newBuilder()
             .tag(RequestOwner::class.java, RequestOwner(account))
             .header("Authorization", "Bearer ${account.session.token}").header("User-Agent", "ssMusicPlayer/1.0 Android").build())
-        if (response.code == 401) clearAccount(account.session.token)
+        if (response.code == 401 && response.request.tag(RequestSession::class.java)?.account == null) {
+            clearAccount(account.session.token)
+        }
         response
-    }.addInterceptor(folderAccessCookies).build()
-
-    private val playbackClient = authenticatedClient.newBuilder().apply {
+    }.apply {
         lanPlaybackRouter?.let(::addInterceptor)
-    }.build()
+    }.addInterceptor(folderAccessCookies).build()
 
     fun url(path: String): String = ServerResource.resolve(
         currentAccount()?.origin ?: throw ApiException(401, "Sign in with your passkey."), path
     )
 
     internal fun playbackCalls(owner: Account): Call.Factory = Call.Factory { request ->
-        playbackClient.newCall(request.newBuilder()
+        authenticatedClient.newCall(request.newBuilder()
             .tag(RequestOwner::class.java, RequestOwner(owner)).build())
     }
 
@@ -169,7 +178,7 @@ class ServerApi(
     suspend fun request(path: String, method: String = "GET", body: JsonElement? = null): JsonElement {
         val owner = currentAccount() ?: throw ApiException(401, "Sign in with your passkey.")
         val request = Request.Builder().url(ServerResource.resolve(owner.origin, path)).tag(RequestOwner::class.java, RequestOwner(owner)).method(method,
-            if (method in listOf("GET", "HEAD")) null else (body?.toString() ?: "{}").toRequestBody(JSON)).build()
+            if (method in listOf("GET", "HEAD")) null else (body?.toString() ?: "{}").toRequestBody(JSON).nonReplayable()).build()
         val client = if (path.substringBefore('?') == "/api/jobs/import") authenticatedClient.newBuilder()
             .readTimeout(30, TimeUnit.MINUTES).build() else authenticatedClient
         suspend fun execute(): JsonElement {
@@ -197,7 +206,7 @@ class ServerApi(
             requireOwner(owner)
             executeJson(authenticatedClient.newBuilder().readTimeout(30, TimeUnit.MINUTES).build().newCall(
                 Request.Builder().url(ServerResource.resolve(owner.origin, path))
-                    .tag(RequestOwner::class.java, RequestOwner(owner)).post(body).build()
+                    .tag(RequestOwner::class.java, RequestOwner(owner)).post(body.nonReplayable()).build()
             )).also { requireOwner(owner) }
         }
     }

@@ -9,6 +9,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ssytdlp.app.core.LibraryEntry
@@ -18,8 +19,13 @@ import com.ssytdlp.app.core.LibraryPlaylist
 internal fun PlaylistEditor(model: MusicViewModel) {
     val target = model.playlistEditTarget ?: return
     val account by model.sessions.account.collectAsStateWithLifecycle()
+    val initialEntry = remember(target) { model.library.library.entries.find { it.id == target.id && it.type == "playlist" } }
+    val initialPlaylist = remember(target) { model.library.library.playlists.find { it.id == target.id } }
+    // Access changes clear delivered state while the save is in flight; keep its result/error visible.
     val entry = model.library.library.entries.find { it.id == target.id && it.type == "playlist" }
+        ?: initialEntry.takeIf { model.busy }
     val playlist = model.library.library.playlists.find { it.id == target.id }
+        ?: initialPlaylist.takeIf { model.busy }
     if (entry == null || playlist == null || account?.user?.isShared != false ||
         account?.origin != target.account.origin || account?.user?.id != target.account.user.id ||
         account?.session != target.account.session) {
@@ -66,23 +72,20 @@ internal fun EditPlaylistDialog(model: MusicViewModel, entry: LibraryEntry, play
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(if (canChangePrivacy) isPrivate else playlist.isPrivate,
                     { isPrivate = it; if (!it) tertiaryOnly = false },
-                    enabled = enabled && canChangePrivacy)
+                    enabled = enabled && canChangePrivacy, modifier = Modifier.testTag("playlist-private"))
                 Text("Make private")
             }
             Text("Private playlists are owner-only and encrypted at rest by the server. " +
                 "The app streams them normally over HTTPS; a folder PIN alone does not encrypt files.")
             if (canChangePrivacy) {
-                if (playlist.tertiaryOnly || model.serverOrigins?.tertiary != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isPrivate || playlist.tertiaryOnly) Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(tertiaryOnly, { tertiaryOnly = it },
-                        enabled = enabled && isPrivate &&
-                            (playlist.tertiaryOnly || model.serverOrigins?.tertiary != null))
+                        enabled = enabled && isPrivate, modifier = Modifier.testTag("playlist-tertiary"))
                     Text("Tertiary address only")
                 }
-                if (model.serverOrigins == null) TextButton(onClick = model::loadServerOrigins,
-                    enabled = enabled) { Text("Load server addresses") }
-                else if (model.serverOrigins?.tertiary == null) Text("No tertiary address is configured on this server.")
-                if (tertiaryOnly) Text("This playlist is only accessible at the server's tertiary HTTPS address. " +
-                    "If you are using another address it will disappear here after saving. Sign in there separately.")
+                if (tertiaryOnly) Text("The server must have a tertiary address configured. LAN-first playback automatically " +
+                    "uses it for library and media access when that LAN connection is valid. " +
+                    "This playlist is hidden when using other addresses.")
             }
             Text("Location", style = MaterialTheme.typography.labelLarge)
             OutlinedButton(onClick = { choosingLocation = true }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {

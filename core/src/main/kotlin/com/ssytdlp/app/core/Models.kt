@@ -61,15 +61,6 @@ data class Library(
 )
 
 @Serializable
-data class ServerOrigins(val primary: String, val secondary: String? = null, val tertiary: String? = null)
-
-@Serializable
-data class FolderPin(val userId: String, val folderId: String, val ownerName: String, val folderName: String)
-
-@Serializable
-data class FolderPins(val folders: List<FolderPin>)
-
-@Serializable
 data class PlaylistLink(val id: String, val title: String)
 
 @Serializable

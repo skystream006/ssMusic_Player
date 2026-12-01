@@ -202,17 +202,26 @@ After primary sign-in, open **Settings > Server > LAN-first playback** and save
 the LAN HTTPS hostname (an optional port is supported). Then select **Sign in to
 LAN** and authenticate in the browser using the passkey registered on that LAN
 hostname. This is a separate session: the primary server's token is never sent
-to the LAN server, and LAN sign-in does not replace the primary account.
+to the LAN server, and LAN sign-in does not replace the primary account. Sign in
+with the **same account** at both addresses.
 
-On Wi-Fi, audio, song video, and the current-track audio cache fill try the LAN
-server first. The media request itself checks reachability with a 1.5-second
-connection timeout and a 3-second read timeout. Unreachable servers, rejected
-requests, and interrupted LAN streams fall back to the primary server; failed
-LAN routes are skipped for 30 seconds. Media3 retries interrupted streams at
-their playback offset. A different active Wi-Fi network or LAN configuration
-is reconsidered immediately. Cellular and VPN connections use the primary
-server. Library, artwork, lyrics, uploads, and other API operations continue
-using the primary address and session.
+On Wi-Fi, a valid LAN session is preferred for library browsing, folder PIN
+access, playlist edits, artwork, lyrics, uploads, audio, song video, and cache
+fills. If this LAN hostname is the server's tertiary origin, tertiary-only
+playlists are available automatically; no separate tertiary address setting or
+server switch is needed. Primary account refresh and logout still use the
+primary session. The library refreshes after LAN sign-in or forgetting it.
+
+LAN requests use a 1.5-second connection timeout; media reads also use a
+3-second read timeout. Unreachable servers, expired LAN sessions, redirects,
+and server failures fall back to primary for **reads**; failed routes are
+skipped for 30 seconds. PIN/permission/validation errors from a reachable LAN
+server are shown directly, not retried at primary. Mutations/uploads are never
+automatically replayed at another address after a LAN attempt: if interrupted,
+refresh before retrying. Media3 retries interrupted streams at their playback
+offset. A different active Wi-Fi network or LAN configuration is reconsidered
+immediately. Cellular and VPN connections use primary. Refresh the library
+after a network change to see the selections available at that address.
 
 Both addresses must serve the same library with compatible media paths and
 permissions. Use a hostname with a trusted HTTPS certificate (system-trusted or
@@ -741,21 +750,17 @@ saved queue are also discarded at the next startup. Refresh reconciles locks
 changed elsewhere. Folder PINs only control browsing/access: they do not encrypt
 folder contents or replace private-playlist ownership checks.
 
-In **Edit playlist**, owners can **Load server addresses**, make the playlist
-private, and enable **Tertiary address only** when the server has configured a
-tertiary origin. The playlist disappears at other addresses after saving; the
-tertiary address is also required to change an existing tertiary-only playlist.
-Under **Settings > Server > Private library access**, load the primary, secondary,
-and tertiary addresses and select one. Switching signs out locally and requires
-a separate sign-in there; credentials and folder grants are never forwarded.
-LAN-first media routing does not grant access to restricted media at another origin.
-
-Administrators can use **Load locked folders** in that same settings section,
-then confirm **Clear folder PIN** to recover a forgotten PIN. This removes only
-the selected folder lock, not nested locks, playlist privacy, encryption, or
-media files; it does not grant administrators access to another owner's private
-playlists. Older servers continue to support the existing privacy controls, but
-do not provide the new access endpoints.
+In **Edit playlist**, owners can make the playlist private and enable
+**Tertiary address only**. The server validates that its tertiary origin is
+configured. LAN-first playback uses the existing LAN hostname/session for both
+library and media access whenever valid; when that hostname is the tertiary
+origin, restricted playlists are shown without separate tertiary setup. They
+remain hidden at other addresses. Primary and LAN folder grants are kept
+separately and never forwarded between origins. Opening a locked folder prompts
+for its PIN at the address currently in use, including LAN; no settings visit is
+required. Administrators can recover forgotten folder PINs in the server's web
+administration. Older servers retain their existing privacy support but do not
+provide PIN or tertiary controls.
 
 ## Permissions and Background Playback
 

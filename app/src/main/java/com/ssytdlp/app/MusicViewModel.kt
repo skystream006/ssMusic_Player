@@ -258,10 +258,6 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
         private set
     internal var folderAccessError by mutableStateOf<String?>(null)
         private set
-    internal var serverOrigins by mutableStateOf<ServerOrigins?>(null)
-        private set
-    internal var folderPins by mutableStateOf<List<FolderPin>?>(null)
-        private set
     internal var queuePlaylistDraft by mutableStateOf<QueuePlaylistDraft?>(null)
         private set
     private var playlistReloadRequired = false
@@ -322,8 +318,6 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
                 playlistEditTarget = null
                 folderAccessTarget = null
                 folderAccessError = null
-                serverOrigins = null
-                folderPins = null
                 queuePlaylistDraft = null
                 playlistReloadRequired = false
                 if (account == null) {
@@ -534,7 +528,8 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
             sessions.pending = null
             lanLoginPending = false
             sessions.clearLanSession()
-            message("LAN sign-in removed from this device. Playback will use the primary server.")
+            message("LAN sign-in removed from this device. Library and playback will use the primary server.")
+            refresh()
         } catch (error: Exception) { message(error.message ?: "Unable to forget LAN sign-in.") }
     }
 
@@ -565,7 +560,8 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
                 val account = Account(authorization.origin, response.user, response.session)
                 if (lanConfig != null && primary != null) {
                     sessions.saveLanAccount(primary, lanConfig, account)
-                    message("LAN playback signed in. Wi-Fi playback will prefer the LAN server.")
+                    message("LAN signed in. Library and playback will prefer the LAN server on Wi-Fi.")
+                    refresh()
                 } else sessions.save(account)
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
@@ -589,7 +585,7 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
 
     fun selectLibrary(entryId: String?) {
         library.library.entries.find { it.id == entryId && it.locked }?.let {
-            openFolderAccess(it, unlock = true)
+            openFolderAccess(it, unlock = true, onUnlocked = { selectLibrary(entryId) })
             return
         }
         library = library.copy(selectedId = entryId, page = 1, search = "", tracks = TrackPage(), allPagesLoaded = false)
@@ -638,7 +634,9 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
                 if (error is CancellationException) throw error
                 if (error is ApiException && error.status == 423) {
                     error.payload?.get("folderId")?.jsonPrimitive?.contentOrNull?.let { id ->
-                        library.library.entries.find { it.id == id }?.let { openFolderAccess(it, unlock = true) }
+                        library.library.entries.find { it.id == id }?.let {
+                            openFolderAccess(it, unlock = true, onUnlocked = { selectLibrary(id) })
+                        }
                     }
                 }
                 message(error.message ?: "Unable to load music.")
@@ -651,7 +649,9 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
         val result = ApiJson.decodeFromJsonElement<Library>(api.request("/api/library"))
         if (sessions.account.value != account) return
         val previouslyUnlocked = library.library.entries.filter { it.type == "folder" && it.isPrivate && !it.locked }
-        if (previouslyUnlocked.any { before -> result.entries.none { it.id == before.id && !it.locked } }) {
+        val previouslyRestricted = library.library.entries.filter { it.tertiaryOnly }
+        if (previouslyUnlocked.any { before -> result.entries.none { it.id == before.id && !it.locked } } ||
+            previouslyRestricted.any { before -> result.entries.none { it.id == before.id } }) {
             resetDeliveredLibrary()
         }
         library = library.withLibrary(result)
@@ -882,37 +882,6 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
         jobs = emptyList()
         library = LibraryState(library = Library(version = library.library.version), selectedId = library.selectedId,
             search = library.search, pageSize = library.pageSize, sort = library.sort)
-    }
-
-    internal fun loadServerOrigins() = launchAction {
-        val result = ApiJson.decodeFromJsonElement<ServerOrigins>(api.request("/api/auth/passkeys/origins"))
-        listOfNotNull(result.primary, result.secondary, result.tertiary).forEach(AuthProtocol::normalizeOrigin)
-        serverOrigins = result
-    }
-
-    internal fun useServerAddress(origin: String) = launchAction {
-        require(origin in listOfNotNull(serverOrigins?.primary, serverOrigins?.secondary, serverOrigins?.tertiary)) {
-            "Load the server addresses before selecting one."
-        }
-        val normalized = AuthProtocol.normalizeOrigin(origin)
-        api.clearFolderAccess()
-        sessions.clear()
-        app.serverConfig.set(normalized)
-    }
-
-    internal fun loadFolderPins() = launchAction {
-        require(sessions.account.value?.user?.role == "admin") { "Administrator access is required." }
-        folderPins = ApiJson.decodeFromJsonElement<FolderPins>(api.request("/api/admin/folder-pins")).folders
-    }
-
-    internal fun clearFolderPin(folder: FolderPin) = launchAction {
-        require(sessions.account.value?.user?.role == "admin") { "Administrator access is required." }
-        resetDeliveredLibrary()
-        api.request("/api/admin/folder-pins/${encode(folder.userId)}/${encode(folder.folderId)}", "DELETE")
-        folderPins = null
-        loadLibrary()
-        refreshTracks()
-        message("Folder PIN cleared. Nested locks and playlist privacy are unchanged.")
     }
 
     internal fun clearPlaylistCreationResult() { playlistCreationResult = null }
@@ -1179,7 +1148,6 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
             val deferTertiary = playlist.canChangePrivacy(user) && tertiaryOnly == true && !playlist.tertiaryOnly
             if (deferTertiary) {
                 require(isPrivate) { "Tertiary-only access requires a private playlist." }
-                require(!serverOrigins?.tertiary.isNullOrBlank()) { "Load a configured tertiary address first." }
             }
             if (!entry.protected && playlist.canRename(user)) {
                 val name = title.trim()
@@ -1216,7 +1184,7 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
                 if (library.library.entries.none { it.id == id }) {
                     playlistSaveResult = PlaylistSaveResult(id)
                     onSuccess()
-                    message("Playlist restricted to the tertiary address. Sign in there to access it.")
+                    message("Playlist restricted to the tertiary address. It is available through a valid LAN-first connection to that address.")
                     return@launchAction
                 }
             }

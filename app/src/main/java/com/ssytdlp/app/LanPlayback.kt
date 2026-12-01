@@ -54,15 +54,17 @@ internal class LanPlaybackRouter(
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        // Only media reads use the alternate session; library reads and mutations never do.
-        if (request.method !in listOf("GET", "HEAD") ||
-            !Regex("/api/(stream/[^/]+|jobs/[^/]+/(stream|download|video)/[^/]+)")
-                .matches(request.url.encodedPath)) return chain.proceed(request)
+        // Account refresh and logout belong to the primary session, not the LAN session.
+        if (request.url.encodedPath.startsWith("/api/auth/")) return chain.proceed(request)
+        val readOnly = request.method in listOf("GET", "HEAD")
+        val media = Regex("/api/(stream/[^/]+|jobs/[^/]+/(stream|download|video)/[^/]+)")
+            .matches(request.url.encodedPath)
         val primary = request.tag(ServerApi.RequestOwner::class.java)?.account
             ?: throw IOException("Missing playback account.")
         requirePrimary(primary)
         val config = configuration()?.takeIf { it.belongsTo(primary) } ?: return chain.proceed(request)
-        val lan = config.account?.takeIf { it.origin == config.origin } ?: return chain.proceed(request)
+        val lan = config.account?.takeIf { it.origin == config.origin && it.user.id == primary.user.id }
+            ?: return chain.proceed(request)
         if (!Instant.parse(lan.session.expiresAt).isAfter(Instant.now())) {
             clearSession(lan.session.token)
             return chain.proceed(request)
@@ -77,18 +79,23 @@ internal class LanPlaybackRouter(
         val path = request.url.encodedPath + (request.url.encodedQuery?.let { "?$it" } ?: "")
         val alternate = request.newBuilder().url(ServerResource.resolve(lan.origin, path))
             .removeHeader("Host").removeHeader("Cookie")
+            .tag(ServerApi.RequestSession::class.java, ServerApi.RequestSession(lan))
             .header("Authorization", "Bearer ${lan.session.token}").build()
         try {
             requireCurrent(route)
-            val response = chain.withConnectTimeout(1500, TimeUnit.MILLISECONDS)
-                .withReadTimeout(3, TimeUnit.SECONDS).proceed(alternate)
-            if (response.isSuccessful) {
+            val connection = chain.withConnectTimeout(1500, TimeUnit.MILLISECONDS)
+            val response = (if (media) connection.withReadTimeout(3, TimeUnit.SECONDS) else connection)
+                .proceed(alternate)
+            // Permission/PIN/validation errors are authoritative at the selected LAN address.
+            if (response.isSuccessful || !readOnly || response.code in 400..499 && response.code != 401) {
                 try { requireCurrent(route) }
                 catch (error: IOException) { response.close(); throw error }
+                if (response.code == 401) clearSession(lan.session.token)
                 DebugLog.event(DebugEvent.LAN_PLAYBACK_SELECTED)
-                // Keep Media3's URI and persistent cache identity on the primary origin.
-                return response.newBuilder().request(request)
-                    .body(response.body?.let { watchBody(it, route, chain) }).build()
+                // Keep the canonical URI, but retain the actual session for status handling.
+                return response.newBuilder().request(request.newBuilder()
+                    .tag(ServerApi.RequestSession::class.java, ServerApi.RequestSession(lan)).build())
+                    .body(response.body?.let { if (response.code == 401) it else watchBody(it, route, chain) }).build()
             }
             response.close()
             if (response.code == 401) clearSession(lan.session.token)
@@ -96,6 +103,8 @@ internal class LanPlaybackRouter(
         } catch (error: IOException) {
             if (chain.call().isCanceled()) throw error
             failed(route, error = error)
+            if (!readOnly) throw IOException(
+                "The LAN request was interrupted. Changes may have completed; refresh before retrying.", error)
         }
         requirePrimary(primary)
         if (chain.call().isCanceled()) throw IOException("Playback request cancelled.")
@@ -109,8 +118,7 @@ internal class LanPlaybackRouter(
                     requireCurrent(route)
                     return super.read(sink, byteCount)
                 } catch (error: IOException) {
-                    // Media3 resumes failed loads with a Range request. Route that retry to
-                    // the primary server rather than repeatedly retrying a broken LAN stream.
+                    // Retry safe reads on primary after a broken LAN response, never a mutation.
                     if (!chain.call().isCanceled()) failed(route, error = error)
                     throw error
                 }

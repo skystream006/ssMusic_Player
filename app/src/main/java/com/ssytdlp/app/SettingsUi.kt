@@ -149,7 +149,6 @@ fun SettingsScreen(model: MusicViewModel, download: (String, String) -> Unit, on
         DeviceSettings()
         HorizontalDivider()
         CollapsibleSettingsSection("Server", defaultExpanded = false) {
-            ProtectedLibrarySettings(model, admin = account.user.role == "admin")
             LanPlaybackSetting(lanPlayback?.origin, lanPlayback?.account?.user?.name, model.signingIn,
                 model::configureLanPlayback, onSignIn = {
                     model.beginLanLogin()?.let { url ->
@@ -222,8 +221,11 @@ internal fun LanPlaybackSetting(
         AlertDialog(onDismissRequest = { editing = false }, title = { Text("LAN-first playback") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("On Wi-Fi, try this server for audio and song video, then fall back to the primary server. " +
-                        "Library requests and primary sign-in are unchanged. Both servers must expose the same media paths.")
+                    Text("On Wi-Fi, prefer this server for library browsing, folder PIN access, editing, audio, and song video. " +
+                        "A valid LAN connection also provides tertiary-only access when this is the server's tertiary hostname. " +
+                        "No separate tertiary address is needed. Both addresses must serve the same library and account.")
+                    Text("Reads fall back to the primary server if LAN is unavailable. Changes are never automatically " +
+                        "replayed at another address after a LAN attempt. Primary sign-in remains separate.")
                     OutlinedTextField(input, { input = it; error = null }, label = { Text("LAN HTTPS hostname") },
                         placeholder = { Text("https://music.home.example:8443") },
                         singleLine = true, isError = error != null, modifier = Modifier.fillMaxWidth())

@@ -7,6 +7,8 @@ import java.io.IOException
 import java.net.InetAddress
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -47,7 +49,7 @@ class LanPlaybackTest {
         lan = server()
         account = Account(origin(primary), User("primary-user"), Session(primaryToken, "2099-01-01T00:00:00Z"))
         config = LanPlaybackConfig(account!!.origin, account!!.user.id, origin(lan),
-            Account(origin(lan), User("lan-user"), Session(lanToken, "2099-01-01T00:00:00Z")))
+            Account(origin(lan), account!!.user, Session(lanToken, "2099-01-01T00:00:00Z")))
         val client = OkHttpClient.Builder()
             .dns(object : okhttp3.Dns {
                 override fun lookup(hostname: String): List<InetAddress> =
@@ -90,11 +92,12 @@ class LanPlaybackTest {
 
     @Test fun `cellular missing sign-in and mismatched primary owner never contact LAN`() {
         val original = config!!
-        for (case in 0..2) {
+        for (case in 0..3) {
             network = if (case == 0) null else 1L
             config = when (case) {
                 1 -> original.copy(account = null)
                 2 -> original.copy(primaryUserId = "someone-else")
+                3 -> original.copy(account = original.account!!.copy(user = User("someone-else")))
                 else -> original
             }
             primaryResponse()
@@ -226,16 +229,115 @@ class LanPlaybackTest {
         assertEquals(0, primary.requestCount)
     }
 
-    @Test fun `nonmedia reads mutations and untrusted origins cannot use LAN`() {
-        primaryResponse()
-        call("/api/library").execute().close()
-        primaryResponse()
-        api.playbackCalls(account!!).newCall(Request.Builder().url(api.url("/api/stream/song"))
-            .post("{}".toRequestBody()).build()).execute().close()
+    @Test fun `library artwork lyrics downloads and mutations all prefer the valid LAN session`() = runBlocking<Unit> {
+        for ((path, method) in listOf(
+            "/api/library" to "GET", "/api/library/tracks?entryId=tertiary&page=1" to "GET",
+            "/api/jobs/job/lyrics/song.mp3" to "GET", "/api/jobs/job/artwork/song.mp3" to "GET",
+            "/api/library/playlists/mix/privacy" to "PATCH", "/api/library/entries" to "POST",
+            "/api/library/folders/private/unlock" to "DELETE"
+        )) {
+            lan.enqueue(MockResponse().setBody("{}"))
+            api.request(path, method, if (method == "GET") null else json("private" to true))
+            val request = lan.takeRequest(2, TimeUnit.SECONDS)!!
+            assertEquals(path, request.path)
+            assertEquals(method, request.method)
+            assertEquals("Bearer $lanToken", request.getHeader("Authorization"))
+        }
+        lan.enqueue(MockResponse().setBody("artwork"))
+        assertEquals("artwork", api.artwork("/api/jobs/job/artwork/song.mp3").decodeToString())
+        lan.takeRequest()
+        lan.enqueue(MockResponse().setBody("download"))
+        var saved = ""
+        api.download("/api/jobs/job/download/song.mp3") { saved = it.readBytes().decodeToString() }
+        assertEquals("download", saved)
+        lan.takeRequest()
+        lan.enqueue(MockResponse().setBody("{}"))
+        api.upload("upload".toRequestBody())
+        assertEquals("/api/jobs/import", lan.takeRequest().path)
+        assertEquals(0, primary.requestCount)
         assertThrows(IOException::class.java) {
             api.playbackCalls(account!!).newCall(Request.Builder().url("https://other.example/api/stream/song").build()).execute()
         }
+    }
+
+    @Test fun `primary account refresh logout and token exchange never use the LAN session`() = runBlocking {
+        for ((path, method) in listOf("/api/auth/me" to "GET", "/api/auth/logout" to "POST")) {
+            primary.enqueue(MockResponse().setBody("{}"))
+            api.request(path, method)
+            assertEquals("Bearer $primaryToken", primary.takeRequest().getHeader("Authorization"))
+        }
+        lan.enqueue(MockResponse().setBody("{}"))
+        api.exchange(config!!.origin, json("code" to "code"))
+        assertNull(lan.takeRequest().getHeader("Authorization"))
         assertEquals(2, primary.requestCount)
-        assertEquals(0, lan.requestCount)
+        assertEquals(1, lan.requestCount)
+    }
+
+    @Test fun `LAN folder PIN grants stay with their own origin and bearer during fallback`() = runBlocking {
+        network = null
+        primary.enqueue(MockResponse().addHeader("Set-Cookie",
+            "ssmusic_folder_access=primary-grant; Path=/; Secure; HttpOnly").setBody("{}"))
+        api.request("/api/library/folders/private/unlock", "POST", json("pin" to "123456"))
+        primary.takeRequest()
+        network = 1L
+        lan.enqueue(MockResponse().addHeader("Set-Cookie",
+            "ssmusic_folder_access=lan-grant; Path=/; Secure; HttpOnly").setBody("{}"))
+        api.request("/api/library/folders/private/unlock", "POST", json("pin" to "654321"))
+        assertNull(lan.takeRequest().getHeader("Cookie"))
+        for (path in listOf("/api/library", "/api/library/tracks?entryId=private", this@LanPlaybackTest.path)) {
+            lan.enqueue(MockResponse().setBody("{}"))
+            api.request(path)
+            val request = lan.takeRequest()
+            assertEquals("ssmusic_folder_access=lan-grant", request.getHeader("Cookie"))
+            assertEquals("Bearer $lanToken", request.getHeader("Authorization"))
+        }
+        lan.enqueue(MockResponse().setResponseCode(503))
+        primary.enqueue(MockResponse().setBody("{}"))
+        api.request("/api/library")
+        lan.takeRequest()
+        val fallback = primary.takeRequest()
+        assertEquals("ssmusic_folder_access=primary-grant", fallback.getHeader("Cookie"))
+        assertEquals("Bearer $primaryToken", fallback.getHeader("Authorization"))
+        config = config!!.copy(account = config!!.account!!.copy(session = config!!.account!!.session.copy(token = "renewed")))
+        lan.enqueue(MockResponse().setBody("{}"))
+        api.request("/api/library")
+        assertNull(lan.takeRequest().getHeader("Cookie"))
+    }
+
+    @Test fun `LAN permission PIN and lock errors are authoritative and do not fall back`() = runBlocking {
+        for (status in listOf(403, 404, 423, 429)) {
+            lan.enqueue(MockResponse().setResponseCode(status).setBody("""{"error":"LAN access denied","folderId":"private"}"""))
+            val failure = runCatching { api.request("/api/library/tracks?entryId=private") }.exceptionOrNull() as ApiException
+            assertEquals(status, failure.status)
+            assertEquals("private", failure.payload!!.getValue("folderId").jsonPrimitive.content)
+        }
+        assertEquals(0, primary.requestCount)
+    }
+
+    @Test fun `LAN mutations are never replayed after lost responses or server errors`() = runBlocking {
+        lan.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+        val error = runCatching {
+            api.request("/api/library/folders/private/unlock", "POST", json("pin" to "123456"))
+        }.exceptionOrNull()
+        assertTrue(error is IOException)
+        assertTrue(error?.message.orEmpty().contains("refresh before retrying"))
+        assertEquals(0, primary.requestCount)
+        assertEquals(1, lan.requestCount)
+        network = 2L
+        lan.enqueue(MockResponse().setResponseCode(503).setBody("""{"error":"Not saved"}"""))
+        val rejected = runCatching { api.request("/api/library/entries", "POST", json("name" to "New")) }
+            .exceptionOrNull() as ApiException
+        assertEquals(503, rejected.status)
+        assertEquals(0, primary.requestCount)
+    }
+
+    @Test fun `mutation LAN authentication failure never clears or retries the primary session`() = runBlocking {
+        lan.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"LAN sign-in expired"}"""))
+        val error = runCatching { api.request("/api/library/entries", "POST") }.exceptionOrNull() as ApiException
+        assertEquals(401, error.status)
+        assertEquals(listOf(lanToken), clearedLan)
+        assertTrue(clearedPrimary.isEmpty())
+        assertNotNull(account)
+        assertEquals(0, primary.requestCount)
     }
 }
