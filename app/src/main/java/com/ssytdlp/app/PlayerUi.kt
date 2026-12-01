@@ -616,7 +616,7 @@ internal fun PlayerArtwork(state: PlaybackState, metadata: SongMetadata?, modifi
     }
     val visual: @Composable (Modifier) -> Unit = { visualModifier ->
         if (track?.mediaType == "video") key(track.key) {
-            VideoPlayerSurface(controller, track.displayTitle, visualModifier)
+            VideoPlayerSurface(controller, state, visualModifier)
         }
         else {
             val artworkModifier = visualModifier.absoluteOffset { IntOffset(artworkOffset().roundToInt(), 0) }
