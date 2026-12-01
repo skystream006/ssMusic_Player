@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -22,6 +23,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -201,7 +203,7 @@ internal fun SongVideoPlayer(state: PlaybackState, api: ServerApi?, account: Acc
     }
     SideEffect { player?.let { synchronizeSongVideo(it, state, audio) } }
     key(api, owner, trackKey, streamUrl) {
-        VideoPlayerSurface(player, state.track?.displayTitle.orEmpty(), modifier.testTag("linked-song-video")) {
+        VideoPlayerSurface(player, state, modifier.testTag("linked-song-video"), controls = audio) {
             if (resumed && buffering && error == null) CircularProgressIndicator(Modifier.size(32.dp))
             error?.let {
                 Column(Modifier.background(MaterialTheme.colorScheme.surface).padding(12.dp),
@@ -216,8 +218,10 @@ internal fun SongVideoPlayer(state: PlaybackState, api: ServerApi?, account: Acc
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
-internal fun VideoPlayerSurface(player: Player?, title: String, modifier: Modifier = Modifier,
+internal fun VideoPlayerSurface(player: Player?, state: PlaybackState, modifier: Modifier = Modifier,
+    controls: Player? = player,
     overlay: @Composable BoxScope.() -> Unit = {}) {
+    val title = state.track?.displayTitle.orEmpty()
     var fullscreen by rememberSaveable { mutableStateOf(false) }
     var zoom by remember(fullscreen) { mutableStateOf(VideoZoomState()) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
@@ -241,6 +245,22 @@ internal fun VideoPlayerSurface(player: Player?, title: String, modifier: Modifi
             })
         }
         overlay()
+        if (expanded && controls != null) {
+            Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)) {
+                Box(Modifier.safeDrawingPadding().testTag("fullscreen-video-controls")) {
+                    PlayerTransport(state, controls::seekTo, controls::seekToPrevious, {
+                        if (controls.playWhenReady) controls.pause()
+                        else {
+                            if (controls.playerError != null || controls.playbackState == Player.STATE_IDLE) controls.prepare()
+                            controls.play()
+                        }
+                    }, controls::seekToNextMediaItem,
+                        { controls.shuffleModeEnabled = !controls.shuffleModeEnabled },
+                        { controls.repeatMode = (controls.repeatMode + 1) % 3 }, compact = isLandscape())
+                }
+            }
+        }
         if (expanded) {
             Row(Modifier.align(Alignment.TopStart).safeDrawingPadding().padding(8.dp)
                 .background(Color.Black.copy(alpha = 0.65f), CircleShape),

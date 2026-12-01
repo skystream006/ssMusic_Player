@@ -374,6 +374,10 @@ For either a standalone video or a linked song video, tap **Expand video to full
 screen** in the video corner to hide the surrounding player and system bars.
 Tap **Exit full screen video** or press Back to return. Fullscreen keeps the same
 player and playback position, including linked-video synchronization with song audio.
+Fullscreen shows the same play/pause, previous/next, shuffle, repeat, seek bar,
+and elapsed/total time controls as the player. For linked song videos, these
+controls operate the song audio and queue; the muted video stays synchronized.
+The controls remain fixed and usable while the picture is zoomed or panned.
 Pinch to zoom from 100% to 500% and drag to pan the enlarged video. The fixed
 **Zoom in video** / **Zoom out video** buttons also adjust zoom; tap the percentage
 to reset it. Leaving fullscreen or changing videos resets zoom without changing playback.

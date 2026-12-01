@@ -16,6 +16,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipe
@@ -276,6 +277,108 @@ class SongVideoPlayerTest {
 
     @Test
     @Config(sdk = [26, 34], qualifiers = "w800dp-h360dp-land")
+    fun fullscreenControlsPlayPauseSeekAndNavigateTheExistingVideoQueueWithoutZooming() {
+        lateinit var video: ExoPlayer
+        val first = track.copy(mediaType = "video")
+        val second = first.copy(name = "next.mp4", streamUrl = "/api/stream/next.mp4")
+        val state = mutableStateOf(PlaybackState(connected = true, track = first,
+            queue = listOf(first, second), position = 23_456, duration = 120_000))
+        compose.runOnUiThread {
+            video = ExoPlayer.Builder(compose.activity).build()
+            video.setMediaItems(state.value.queue.map { it.toMediaItem(api) })
+            video.seekTo(23_456)
+        }
+        try {
+            compose.setContent {
+                MaterialTheme { VideoPlayerSurface(video, state.value, Modifier.size(300.dp, 180.dp)) }
+            }
+            compose.onNodeWithTag("fullscreen-video-controls").assertDoesNotExist()
+            compose.onNodeWithContentDescription("Expand video to full screen").performClick()
+            compose.onNodeWithTag("fullscreen-video-controls").assertIsDisplayed()
+            val bounds = compose.onNodeWithTag("fullscreen-video-controls").fetchSemanticsNode().boundsInRoot
+            compose.onNodeWithContentDescription("Zoom in video").performClick()
+            assertEquals(bounds, compose.onNodeWithTag("fullscreen-video-controls").fetchSemanticsNode().boundsInRoot)
+            compose.onNodeWithContentDescription("Play").performClick()
+            compose.runOnIdle {
+                assertTrue(video.playWhenReady)
+                state.value = state.value.copy(playing = true)
+            }
+            compose.onNodeWithContentDescription("Pause").performClick()
+            compose.runOnIdle { assertFalse(video.playWhenReady) }
+            compose.onNodeWithContentDescription("Playback position").performTouchInput {
+                click(Offset(width * 0.75f, centerY))
+            }
+            compose.runOnIdle { assertTrue(video.currentPosition in 80_000..100_000) }
+            compose.onNodeWithContentDescription("Shuffle").performClick()
+            compose.runOnIdle { assertTrue(video.shuffleModeEnabled) }
+            compose.onNodeWithContentDescription("Repeat: off").performClick()
+            compose.runOnIdle {
+                assertEquals(Player.REPEAT_MODE_ONE, video.repeatMode)
+                video.shuffleModeEnabled = false
+                video.repeatMode = Player.REPEAT_MODE_OFF
+            }
+            compose.onNodeWithContentDescription("Next track").performClick()
+            compose.runOnIdle { assertEquals(1, video.currentMediaItemIndex) }
+            compose.onNodeWithContentDescription("Previous track").performClick()
+            compose.runOnIdle {
+                assertEquals(0, video.currentMediaItemIndex)
+                assertEquals(listOf(first, second), (0 until video.mediaItemCount).map { video.getMediaItemAt(it).asTrack() })
+                assertSame(video, fullscreenPlayerView().player)
+            }
+            compose.onNodeWithContentDescription("Exit full screen video").performClick()
+            compose.onNodeWithTag("fullscreen-video-controls").assertDoesNotExist()
+            compose.runOnIdle { assertSame(video, playerView().player); assertFalse(video.isReleased) }
+        } finally { compose.runOnUiThread { video.release() } }
+    }
+
+    @Test fun linkedFullscreenControlsOperateTheAudioInsteadOfTheMutedVideo() {
+        lateinit var audio: ExoPlayer
+        val next = track.copy(name = "next.mp3", streamUrl = "/api/stream/next.mp3")
+        val state = mutableStateOf(PlaybackState(connected = true, track = track,
+            queue = listOf(track, next), position = 12_345, duration = 120_000))
+        compose.runOnUiThread {
+            audio = ExoPlayer.Builder(compose.activity).build()
+            audio.setMediaItems(state.value.queue.map { it.toMediaItem(api) })
+            audio.seekTo(12_345)
+        }
+        try {
+            compose.setContent {
+                MaterialTheme { SongVideoPlayer(state.value, api, account, stream, audio, cache, Modifier.size(300.dp, 180.dp)) }
+            }
+            val video = compose.runOnIdle { playerView().player as ExoPlayer }
+            compose.onNodeWithContentDescription("Expand video to full screen").performClick()
+            compose.onNodeWithTag("fullscreen-video-controls").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Play").performClick()
+            compose.runOnIdle {
+                assertTrue(audio.playWhenReady)
+                state.value = state.value.copy(playing = true)
+            }
+            compose.onNodeWithContentDescription("Pause").performClick()
+            compose.runOnIdle { assertFalse(audio.playWhenReady) }
+            compose.onNodeWithContentDescription("Playback position").performTouchInput {
+                click(Offset(width * 0.75f, centerY))
+            }
+            compose.runOnIdle {
+                assertTrue(audio.currentPosition in 80_000..100_000)
+                assertEquals(audio.currentPosition, video.currentPosition)
+                assertEquals(0f, video.volume)
+                assertTrue(video.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_AUDIO))
+            }
+            compose.onNodeWithContentDescription("Next track").performClick()
+            compose.runOnIdle {
+                assertEquals(1, audio.currentMediaItemIndex)
+                assertEquals(2, audio.mediaItemCount)
+                assertEquals(1, video.mediaItemCount)
+                assertSame(video, fullscreenPlayerView().player)
+                assertFalse(video.isReleased)
+            }
+            compose.onNodeWithContentDescription("Exit full screen video").performClick()
+            compose.runOnIdle { assertSame(video, playerView().player) }
+        } finally { compose.runOnUiThread { audio.release() } }
+    }
+
+    @Test
+    @Config(sdk = [26, 34], qualifiers = "w800dp-h360dp-land")
     fun fullscreenVideoPinchesPansAndResetsWithoutChangingPlayback() {
         lateinit var video: ExoPlayer
         val videoTrack = track.copy(mediaType = "video")
@@ -287,7 +390,7 @@ class SongVideoPlayerTest {
         try {
             compose.setContent {
                 MaterialTheme {
-                    VideoPlayerSurface(video, videoTrack.displayTitle, Modifier.size(300.dp, 180.dp))
+                    VideoPlayerSurface(video, PlaybackState(track = videoTrack), Modifier.size(300.dp, 180.dp))
                 }
             }
             compose.onNodeWithContentDescription("Expand video to full screen").performClick()
