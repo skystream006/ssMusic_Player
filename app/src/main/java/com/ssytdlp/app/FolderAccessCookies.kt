@@ -13,9 +13,9 @@ import okhttp3.Response
 /** Folder grants supplement, but never replace, the selected server's bearer session. */
 internal class FolderAccessCookies(private val currentAccount: () -> Account?) : Interceptor {
     private var owner: MetadataOwner? = null
-    private var grant: Cookie? = null
+    private val grants = mutableMapOf<MetadataOwner, Cookie>()
 
-    @Synchronized fun clear() { owner = null; grant = null }
+    @Synchronized fun clear() { owner = null; grants.clear() }
 
     fun observeAccount(accounts: StateFlow<Account?>) {
         CoroutineScope(SupervisorJob() + Dispatchers.Unconfined).launch {
@@ -31,9 +31,12 @@ internal class FolderAccessCookies(private val currentAccount: () -> Account?) :
         val request = chain.request()
         val account = requireNotNull(request.tag(ServerApi.RequestOwner::class.java)).account
         val identity = MetadataOwner(account)
+        val session = request.tag(ServerApi.RequestSession::class.java)?.account ?: account
+        val sessionOwner = MetadataOwner(session)
         val cookie = synchronized(this) {
-            if (owner != identity) { owner = identity; grant = null }
-            grant?.takeIf { it.expiresAt > System.currentTimeMillis() && it.matches(request.url) }
+            if (owner != identity) { owner = identity; grants.clear() }
+            grants.keys.removeAll { it.origin == session.origin && it != sessionOwner }
+            grants[sessionOwner]?.takeIf { it.expiresAt > System.currentTimeMillis() && it.matches(request.url) }
         }
         val authenticated = request.newBuilder().removeHeader("Cookie").apply {
             cookie?.let { header("Cookie", "${it.name}=${it.value}") }
@@ -47,7 +50,10 @@ internal class FolderAccessCookies(private val currentAccount: () -> Account?) :
                 Cookie.parseAll(request.url, response.headers).lastOrNull {
                     it.name == NAME && it.hostOnly && it.secure && it.httpOnly &&
                         it.domain == request.url.host && it.path == "/"
-                }?.let { grant = it.takeIf { value -> value.expiresAt > System.currentTimeMillis() } }
+                }?.let {
+                    if (it.expiresAt > System.currentTimeMillis()) grants[sessionOwner] = it
+                    else grants.remove(sessionOwner)
+                }
             }
         }
         return response

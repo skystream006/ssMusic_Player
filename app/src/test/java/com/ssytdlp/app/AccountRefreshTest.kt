@@ -377,7 +377,7 @@ class AccountRefreshTest {
         sessions.save(account)
         sessions.configureLanPlayback("music.lan.example:8443")
         val config = sessions.lanPlayback.value!!
-        val lan = Account(config.origin, User("lan-listener", "LAN Listener"),
+        val lan = Account(config.origin, account.user.copy(name = "LAN Listener"),
             Session("L".repeat(43), "2099-01-01T00:00:00Z"))
         sessions.saveLanAccount(account, config, lan)
         val restored = SessionStore(context)
@@ -400,6 +400,9 @@ class AccountRefreshTest {
         sessions.configureLanPlayback("first.lan.example")
         val config = sessions.lanPlayback.value!!
         val lan = account.copy(origin = config.origin)
+        assertThrows(IllegalArgumentException::class.java) {
+            sessions.saveLanAccount(account, config, lan.copy(user = User("another-user")))
+        }
         sessions.saveLanAccount(account, config, lan)
         sessions.configureLanPlayback("second.lan.example")
         assertNull(sessions.lanPlayback.value!!.account)
@@ -412,11 +415,10 @@ class AccountRefreshTest {
         assertThrows(IllegalStateException::class.java) { sessions.saveLanAccount(account, config, lan) }
     }
 
-    @Test fun LANPasskeyCallbackUsesSavedHostnameAndSeparateSessionWithoutReloadingPrimaryLibrary() {
+    @Test fun LANPasskeyCallbackUsesSavedHostnameAndSeparateSessionAndRefreshesTheLibrary() {
         val model = startModel()
         drainRequests()
         application.serverConfig.set(account.origin)
-        val library = model.library
         MockWebServer().use { lan ->
             lan.useHttps(serverTls.sslSocketFactory(), false)
             lan.start(InetAddress.getByName("127.0.0.1"), 0)
@@ -436,13 +438,13 @@ class AccountRefreshTest {
             }
             assertEquals(0, lan.requestCount)
             assertEquals(account, sessions.account.value)
-            val response = LoginResponse(User("lan-user", "LAN Listener"),
+            val response = LoginResponse(account.user.copy(name = "LAN Listener"),
                 Session("L".repeat(43), "2099-01-01T00:00:00Z"))
             lan.enqueue(MockResponse().setBody(ApiJson.encodeToString(response)))
             compose.runOnUiThread {
                 model.callback("${AuthProtocol.REDIRECT_URI}?code=$code&state=${pending.state}")
             }
-            waitFor { !model.signingIn && sessions.lanPlayback.value?.account != null }
+            waitFor { !model.signingIn && sessions.lanPlayback.value?.account != null && !model.busy && !model.library.loading }
             val request = lan.takeRequest(2, TimeUnit.SECONDS)!!
             assertEquals("/api/auth/app/token", request.path)
             assertNull(request.getHeader("Authorization"))
@@ -452,8 +454,8 @@ class AccountRefreshTest {
             assertEquals(account, sessions.account.value)
             assertEquals(response.session, sessions.lanPlayback.value!!.account!!.session)
             assertFalse(model.lanLoginPending)
-            assertEquals(library, model.library)
-            assertTrue(drainRequests().isEmpty())
+            assertEquals(setOf("/api/library", "/api/library/tracks", "/api/health"),
+                drainRequests().map { it.requestUrl!!.encodedPath }.toSet())
         }
     }
 

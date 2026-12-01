@@ -666,6 +666,7 @@ class SettingsUiTest {
             compose.onNodeWithText("Offline cache size").assertDoesNotExist()
             compose.onNodeWithText("Items per page").assertDoesNotExist()
             compose.onNodeWithText("Server").performScrollTo().performClick()
+            compose.onNodeWithText("Private library access").assertDoesNotExist()
             listOf("Offline cache size", "Items per page").forEach {
                 compose.onNode(hasText(it) and inRight).performScrollTo().assertIsDisplayed()
             }

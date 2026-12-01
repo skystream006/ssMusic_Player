@@ -179,11 +179,9 @@ class PlaylistEditingTest {
         assertEquals("Connection interrupted", model.notice)
     }
 
-    @Test fun tertiaryOnlyPrivacyUsesServerAddressesAndAcceptsAHiddenPlaylistAfterSaving() {
+    @Test fun tertiaryOnlyPrivacyNeedsNoAddressSetupAndAcceptsAHiddenPlaylistAfterSaving() {
         startModel { request ->
             when (request.url.encodedPath) {
-                "/api/auth/passkeys/origins" -> 200 to
-                    """{"primary":"https://primary.example","secondary":null,"tertiary":"https://private.example"}"""
                 privacyPath -> {
                     val updated = catalog.get().copy(entries = folders, playlists = emptyList(), jobs = emptyList())
                     catalog.set(updated)
@@ -192,8 +190,6 @@ class PlaylistEditingTest {
                 else -> null
             }
         }
-        compose.runOnUiThread { model.loadServerOrigins() }
-        waitFor { !model.busy }
         compose.runOnUiThread {
             model.savePlaylist(entry.id, playlist.playlistTitle, true, null, tertiaryOnly = true)
         }
@@ -203,27 +199,44 @@ class PlaylistEditingTest {
             body(requests.single { it.url.encodedPath == privacyPath }))
         assertFalse(model.library.library.entries.any { it.id == entry.id })
         assertTrue(model.notice.orEmpty().contains("tertiary address"))
+        assertTrue(requests.none { it.url.encodedPath.contains("/api/auth/") })
     }
 
-    @Test fun adminPinRecoveryEncodesBothOwnersAndFolderIdsAndAcceptsNoContent() {
-        val folder = FolderPin("owner /?#", "folder /?#", "Owner", "Folder")
+    @Config(qualifiers = "w320dp-h800dp")
+    @Test fun tertiaryControlSavesFromThePlaylistEditorWithoutAnyAddressDiscovery() {
+        startModel()
+        openEdit()
+        compose.onNodeWithTag("playlist-private").performClick()
+        compose.onNodeWithTag("playlist-tertiary").performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithText("Load server addresses").assertDoesNotExist()
+        save()
+        assertNull(model.playlistSaveResult?.error)
+        assertEquals(json("private" to true, "tertiaryOnly" to true),
+            body(requests.single { it.url.encodedPath == privacyPath }))
+        assertTrue(requests.none { it.url.encodedPath.contains("/api/auth/") })
+    }
+
+    @Config(qualifiers = "w320dp-h800dp")
+    @Test fun selectingALockedFolderPromptsAndSelectsTheFolderAfterUnlock() {
+        val locked = folders.first().copy(isPrivate = true, locked = true)
+        catalog.set(catalog.get().copy(entries = listOf(entry, locked)))
         startModel(user = User("admin", role = "admin")) { request ->
-            when {
-                request.url.encodedPath == "/api/admin/folder-pins" ->
-                    200 to ApiJson.encodeToString(FolderPins(listOf(folder)))
-                request.method == "DELETE" -> 204 to ""
-                else -> null
-            }
+            if (request.url.encodedPath == "/api/library/folders/parent/unlock") {
+                val updated = catalog.get().copy(entries = listOf(entry, locked.copy(locked = false)))
+                catalog.set(updated)
+                200 to ApiJson.encodeToString(updated)
+            } else null
         }
-        compose.runOnUiThread { model.loadFolderPins() }
-        waitFor { !model.busy }
-        assertEquals(listOf(folder), model.folderPins)
-        compose.runOnUiThread { model.clearFolderPin(folder) }
+        compose.setContent { MusicTheme { FolderAccessEditor(model) } }
+        compose.runOnUiThread { model.selectLibrary(locked.id) }
+        assertTrue(requests.isEmpty())
+        compose.onNodeWithText("Unlock folder").assertIsDisplayed()
+        compose.onNodeWithText("PIN").performTextInput("123456")
+        compose.onNodeWithText("Unlock").performClick()
         waitFor { !model.busy && !model.library.loading }
-        assertEquals(listOf("api", "admin", "folder-pins", folder.userId, folder.folderId),
-            requests.single { it.method == "DELETE" }.url.pathSegments)
-        assertNull(model.folderPins)
-        assertTrue(model.notice.orEmpty().contains("Nested locks"))
+        assertNull(model.folderAccessTarget)
+        assertEquals(locked.id, model.library.selectedId)
+        assertEquals(locked.id, requests.last().url.queryParameter("entryId"))
     }
 
     @Config(qualifiers = "w320dp-h800dp")
@@ -750,7 +763,7 @@ class PlaylistEditingTest {
             openEdit()
             val name = compose.onNodeWithText("Playlist name")
             if (user == owner || user.role == "admin") name.assertIsEnabled() else name.assertIsNotEnabled()
-            val privacy = compose.onNode(isToggleable())
+            val privacy = compose.onNodeWithTag("playlist-private")
             if (user == owner) privacy.assertIsEnabled() else privacy.assertIsNotEnabled()
             compose.onNodeWithText("Library").assertIsEnabled()
             compose.onNodeWithText("Cancel").performClick()
@@ -763,7 +776,7 @@ class PlaylistEditingTest {
         }
         openEdit()
         compose.onNodeWithText("Playlist name").assertIsNotEnabled()
-        compose.onNode(isToggleable()).assertIsEnabled()
+        compose.onNodeWithTag("playlist-private").assertIsEnabled()
         compose.onNodeWithText("Open job details").assertDoesNotExist()
         assertTrue(requests.isEmpty())
     }
@@ -773,13 +786,13 @@ class PlaylistEditingTest {
         startModel()
         openEdit()
         compose.onNodeWithText("Playlist name").assertTextContains("Playlist")
-        compose.onNode(isToggleable()).assertIsOff()
+        compose.onNodeWithTag("playlist-private").assertIsOff()
         compose.onNodeWithText("Share Playlist").assertIsEnabled()
         compose.onNodeWithText("Playlist name").performTextReplacement("   ")
         compose.onNodeWithText("Save changes").assertIsNotEnabled()
         compose.onNodeWithText("Share Playlist").assertIsNotEnabled()
         compose.onNodeWithText("Playlist name").performTextReplacement("Renamed")
-        compose.onNode(isToggleable()).performClick()
+        compose.onNodeWithTag("playlist-private").performClick()
         chooseFolder()
         compose.onNodeWithText("Save changes").assertIsEnabled()
         compose.onNodeWithText("Share Playlist").assertIsNotEnabled()
@@ -789,13 +802,13 @@ class PlaylistEditingTest {
         assertEquals(playlist, model.library.library.playlists.single())
         openEdit()
         compose.onNodeWithText("Playlist name").assertTextContains("Playlist")
-        compose.onNode(isToggleable()).assertIsOff()
+        compose.onNodeWithTag("playlist-private").assertIsOff()
         compose.onNodeWithText("Library").assertExists()
         compose.runOnIdle {
             ReflectionHelpers.getField<MutableState<Boolean>>(model, "busy\$delegate").value = true
         }
         compose.onNodeWithText("Playlist name").assertIsNotEnabled()
-        compose.onNode(isToggleable()).assertIsNotEnabled()
+        compose.onNodeWithTag("playlist-private").assertIsNotEnabled()
         for (label in listOf("Library", "Share Playlist", "Save changes", "Cancel")) {
             compose.onNodeWithText(label).assertIsNotEnabled()
         }
@@ -808,7 +821,7 @@ class PlaylistEditingTest {
         compose.runOnIdle { state.value = model.library.copy(selectedId = entry.id, search = "song") }
         openEdit()
         compose.onNodeWithText("Playlist name").performTextReplacement("  New playlist  ")
-        compose.onNode(isToggleable()).performClick()
+        compose.onNodeWithTag("playlist-private").performClick()
         chooseFolder()
         save()
         compose.onNode(isDialog()).assertDoesNotExist()
@@ -842,12 +855,12 @@ class PlaylistEditingTest {
         }
         openEdit()
         compose.onNodeWithText("Playlist name").performTextReplacement("Renamed")
-        compose.onNode(isToggleable()).performClick()
+        compose.onNodeWithTag("playlist-private").performClick()
         chooseFolder()
         save()
         compose.onNodeWithText("Unable to save all playlist changes: Privacy denied").assertExists()
         compose.onNodeWithText("Playlist name").assertTextContains("Renamed")
-        compose.onNode(isToggleable()).assertIsOn()
+        compose.onNodeWithTag("playlist-private").assertIsOn()
         compose.onNodeWithText("Collection / Favorites").assertExists()
         assertEquals("Renamed", model.library.library.playlists.single().playlistTitle)
         assertFalse(model.library.library.playlists.single().isPrivate)
@@ -957,18 +970,18 @@ class PlaylistEditingTest {
         contentSet = true
         openEdit()
         compose.onNodeWithText("Playlist name").performTextReplacement("Unsaved title")
-        compose.onNode(isToggleable()).performClick()
+        compose.onNodeWithTag("playlist-private").performClick()
         chooseFolder()
         compose.onNodeWithTag("library-playlists-pane").assertDoesNotExist()
         compose.runOnIdle { landscape.value = true }
         compose.onNodeWithTag("library-playlists-pane").assertWidthIsEqualTo(280.dp)
         compose.onNodeWithText("Playlist name").assertTextContains("Unsaved title")
-        compose.onNode(isToggleable()).assertIsOn()
+        compose.onNodeWithTag("playlist-private").assertIsOn()
         compose.onNodeWithText("Collection / Favorites").assertExists()
         compose.runOnIdle { landscape.value = false }
         compose.onNodeWithTag("library-playlists-pane").assertDoesNotExist()
         compose.onNodeWithText("Playlist name").assertTextContains("Unsaved title")
-        compose.onNode(isToggleable()).assertIsOn()
+        compose.onNodeWithTag("playlist-private").assertIsOn()
         compose.onNodeWithText("Collection / Favorites").assertExists()
         compose.onNodeWithText("Cancel").performClick()
         assertNull(model.playlistEditTarget)
@@ -1030,10 +1043,10 @@ class PlaylistEditingTest {
             }
         }
         openEdit()
-        compose.onNode(isToggleable()).performClick()
+        compose.onNodeWithTag("playlist-private").performClick()
         save()
         compose.onNodeWithText("Unable to save all playlist changes:", substring = true).assertExists()
-        compose.onNode(isToggleable()).performScrollTo().performClick()
+        compose.onNodeWithTag("playlist-private").performScrollTo().performClick()
         failRecovery.set(false)
         requests.clear()
         save()
@@ -1558,7 +1571,7 @@ class PlaylistEditingTest {
     private fun showMenu() {
         if (!contentSet) {
             compose.setContent { MusicTheme {
-                EntryMenu(model, model.library.library.entries.first { it.id == entry.id })
+                model.library.library.entries.find { it.id == entry.id }?.let { EntryMenu(model, it) }
                 PlaylistEditor(model)
             } }
             contentSet = true

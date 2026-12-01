@@ -104,6 +104,7 @@ class SessionStore(context: Context) {
         check(primary?.origin == expected.origin && primary.user.id == expected.user.id &&
             primary.session.token == expected.session.token && mutableLanPlayback.value == config &&
             lan.origin == config.origin) { "The LAN configuration or primary account changed. Sign in again." }
+        require(lan.user.id == expected.user.id) { "Sign in to LAN with the same account as the primary server." }
         setLanPlayback(config.copy(account = lan))
     }
 
