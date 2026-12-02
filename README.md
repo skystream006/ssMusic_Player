@@ -38,8 +38,9 @@ buttons and grows to fill the available height above the rating and playback
 controls, up to the pane's width. The visualizer and video use the same space.
 The queue alongside the player shows a cover on each row, even in narrow panes.
 The song title appears only in the top info bar; artist and album details remain scrollable.
-Unavailable song videos keep their display button disabled without extra help
-text; queued and active downloads still show their status.
+Songs without a video link hide the Video display button. Linked videos that are
+not yet available keep the button disabled without extra help text; queued and
+active downloads still show their status.
 
 The phone needs access to the server to browse or search; the existing audio
 cache still applies to playback. If your session expires, sign in again on the
