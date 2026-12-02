@@ -190,6 +190,13 @@ cannot fix a signing-key mismatch.
 
 ### Queue actions
 
+Now Playing has a tinted playback header. Its **Playback queue** uses a separate
+accent-colored header and rounded rows, with a stronger border and side stripe
+on the current song. Row labels identify **Now playing**, **Up next**, and queue
+positions without relying on color. **Up next** follows sequential playback
+(including repeat-all wraparound); it is not shown during shuffle or repeat-one.
+Library and playlist rows keep their existing styling.
+
 Choose **List actions > Play next** from a song's three-dot menu to insert a new copy immediately
 after the currently playing item, without restarting playback. An empty queue
 receives the song as its first item. This explicit ordering turns shuffle off;
@@ -321,6 +328,14 @@ pagination; changing the sort or page does not request the server. **Order numbe
 restores the saved order. Library and Now Playing do not periodically reload tracks.
 Tap **Refresh** to pick up server changes, including status changes for queued songs.
 Jobs loads the list when opened or resumed; tap **Refresh** there for the latest job status.
+
+Starting a song from Library or a playlist opens Now Playing on the **Player** tab.
+Tap **Queue** to view the queue list.
+
+The Library browser expands folders inline. Folders start collapsed except for
+the path to the currently opened playlist, which is highlighted. Tap a folder
+to expand or collapse its contents. Its menu includes **All music in this folder**
+and **Create folder**; the toolbar creates folders at the library root.
 
 **Settings > Server > Items per page** selects 50 (default), 100, 200, 500, or
 1000 tracks per page, matching the server's choices. The selection is saved on this

@@ -212,40 +212,33 @@ class LandscapeUiTest {
         assertSplit("library-playlists-pane", "library-songs-pane", 0.35f)
         compose.onNodeWithText("First song").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(0, played) }
+        compose.onNodeWithText("All Music").assertIsSelected()
+        compose.onNodeWithText("Evening playlist").assertDoesNotExist()
         compose.onNodeWithText("Favorites").performClick()
         compose.onNodeWithText("Evening playlist").performClick()
         compose.runOnIdle { assertEquals("playlist", model.library.selectedId) }
+        compose.onNodeWithText("Evening playlist").assertIsSelected()
+        compose.onNodeWithText("All Music").assertIsNotSelected()
+        compose.onNodeWithText("Favorites").assertIsDisplayed()
         compose.onNodeWithTag("library-playlists-pane").assertIsDisplayed()
         compose.onNode(isDialog()).assertDoesNotExist()
-        compose.onNodeWithContentDescription("Parent folder").performClick()
         compose.onNodeWithText("All Music").performClick()
+        compose.onNodeWithText("All Music").assertIsSelected()
+        compose.onNodeWithText("Evening playlist").assertDoesNotExist()
         compose.runOnIdle { assertEquals(null, model.library.selectedId) }
     }
 
     @Test
     @Config(sdk = [28, 34], qualifiers = "w360dp-h800dp-port")
-    fun browserBackClimbsFoldersBeforeDismissing() {
+    fun browserBackDismissesWithoutChangingTheSelectedPlaylist() {
         setNestedLibrary()
         var open by mutableStateOf(true)
         compose.setContent {
             MusicTheme { if (open) LibraryBrowser(model) { open = false } }
         }
-        compose.onNodeWithText("Collection").performClick()
-        compose.onNodeWithText("Favorites").performClick()
-        compose.onNodeWithText("Evening playlist").assertIsDisplayed()
+        compose.onNodeWithText("Evening playlist").assertIsDisplayed().assertIsSelected()
+        compose.onNodeWithText("All Music").assertIsDisplayed().assertIsNotSelected()
         val dialog = ShadowDialog.getLatestDialog()
-
-        compose.runOnUiThread { dialog.onBackPressed() }
-        compose.onNodeWithText("Collection").assertIsDisplayed()
-        compose.onNodeWithText("Favorites").assertIsDisplayed()
-        compose.onNodeWithText("Evening playlist").assertDoesNotExist()
-        compose.runOnIdle { assertTrue(open) }
-
-        compose.runOnUiThread { dialog.onBackPressed() }
-        compose.onNodeWithText("All Music").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Parent folder").assertDoesNotExist()
-        compose.runOnIdle { assertTrue(open) }
-
         compose.runOnUiThread { dialog.onBackPressed() }
         compose.waitUntil(5_000) { !open }
         compose.onNode(isDialog()).assertDoesNotExist()
@@ -257,17 +250,52 @@ class LandscapeUiTest {
 
     @Test
     @Config(qualifiers = "w360dp-h800dp-port")
-    fun browserParentButtonAndBackUseTheSameHierarchy() {
+    fun browserExpandsOnlyTheSelectedPathAndRestoresCollapsedBranches() {
         setNestedLibrary()
-        compose.setContent { MusicTheme { LibraryBrowser(model) {} } }
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { MusicTheme { LibraryBrowser(model) {} } }
+        compose.onNodeWithText("Evening playlist").assertIsDisplayed().assertIsSelected()
+        compose.onNodeWithText("Other playlist").assertDoesNotExist()
+        compose.onNodeWithText("Collection").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
+        compose.onNodeWithText("Other").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
         compose.onNodeWithText("Collection").performClick()
-        compose.onNodeWithText("Favorites").performClick()
-        compose.onNodeWithContentDescription("Parent folder").performClick()
+        compose.onNodeWithText("Favorites").assertDoesNotExist()
+        compose.onNodeWithText("Evening playlist").assertDoesNotExist()
+        restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithText("Collection").assertIsDisplayed()
+        compose.onNodeWithText("Favorites").assertDoesNotExist()
+        compose.onNodeWithText("All Music").assertIsDisplayed()
+        compose.onNodeWithText("Collection").performClick()
         compose.onNodeWithText("Favorites").assertIsDisplayed()
-        compose.runOnUiThread { ShadowDialog.getLatestDialog().onBackPressed() }
+        compose.onNodeWithText("Evening playlist").assertIsDisplayed().assertIsSelected()
+        compose.onNodeWithText("Other").performClick()
+        compose.onNodeWithText("Other playlist").assertIsDisplayed().assertIsNotSelected()
+        compose.onNodeWithText("Favorites").performClick()
+        compose.onNodeWithText("Evening playlist").assertDoesNotExist()
+        compose.onNodeWithText("Collection").assertIsDisplayed()
         compose.onNodeWithText("All Music").assertIsDisplayed()
         compose.onNodeWithContentDescription("Parent folder").assertDoesNotExist()
+        compose.runOnIdle { assertEquals("playlist", model.library.selectedId) }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-port")
+    fun selectingAnotherPlaylistExpandsItsPathAndHighlightsOnlyThatPlaylist() {
+        setNestedLibrary()
+        compose.setContent { MusicTheme { LibraryBrowser(model) {} } }
+        compose.onNodeWithText("Evening playlist").assertIsSelected()
+        compose.onNodeWithText("Other").performClick()
+        compose.onNodeWithText("Other playlist").performClick()
+        compose.onNodeWithText("Other playlist").assertIsDisplayed().assertIsSelected()
+        compose.onNodeWithText("Other").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
+        compose.onNodeWithText("Collection").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+        compose.onNodeWithText("Evening playlist").assertDoesNotExist()
+        compose.onNodeWithText("All Music").assertIsNotSelected()
+        compose.runOnIdle { assertEquals("other-playlist", model.library.selectedId) }
     }
 
     @Test
@@ -278,8 +306,7 @@ class LandscapeUiTest {
         compose.setContent {
             MusicTheme { if (open) LibraryBrowser(model) { open = false } }
         }
-        compose.onNodeWithText("Collection").performClick()
-        compose.onNodeWithText("Favorites").performClick()
+        compose.onNodeWithText("Evening playlist").assertIsDisplayed()
         compose.onNodeWithContentDescription("Close sheet").performTouchInput {
             click(percentOffset(0.5f, 0.02f))
         }
@@ -293,8 +320,7 @@ class LandscapeUiTest {
     fun childDialogBackDoesNotNavigateTheBrowser() {
         setNestedLibrary()
         compose.setContent { MusicTheme { LibraryBrowser(model) {} } }
-        compose.onNodeWithText("Collection").performClick()
-        compose.onNodeWithText("Favorites").performClick()
+        compose.onNodeWithText("Evening playlist").assertIsDisplayed()
         compose.onNodeWithContentDescription("Create folder").performClick()
         compose.onNodeWithText("New folder").assertIsDisplayed()
         compose.runOnUiThread { ShadowDialog.getLatestDialog().onBackPressed() }
@@ -302,8 +328,13 @@ class LandscapeUiTest {
         compose.onNodeWithText("Evening playlist").assertIsDisplayed()
     }
 
-    @Test fun landscapeBrowserBackClimbsFoldersWithoutChangingSelection() {
+    @Test fun landscapeBackPreservesExpandedFoldersAndPlaylistSelection() {
         setNestedLibrary()
+        fun browserRow(title: String): SemanticsNodeInteraction {
+            compose.onNodeWithTag("library-playlists-pane").performScrollToNode(hasText(title))
+            return compose.onNode(hasText(title) and hasAnyAncestor(hasTestTag("library-playlists-pane")))
+                .assertIsDisplayed()
+        }
         compose.runOnUiThread {
             ViewModelProvider(compose.activity)[AppUpdater::class.java].viewModelScope.cancel()
             model.getApplication<MusicApplication>().serverConfig.set("https://music.example.com")
@@ -315,27 +346,25 @@ class LandscapeUiTest {
         compose.setContent { MusicApp(model) {} }
         compose.onNodeWithTag("now-playing-pane").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
-        compose.onNodeWithText("Collection").performClick()
-        compose.onNodeWithText("Favorites").performClick()
-        compose.onNode(hasText("Evening playlist") and hasAnyAncestor(hasTestTag("library-playlists-pane")))
-            .assertIsDisplayed()
+        browserRow("Evening playlist").assertIsSelected()
 
         compose.onNodeWithContentDescription("Search").performClick()
         pressBackWithoutLeavingApp()
         compose.onNodeWithText("Search your music").assertDoesNotExist()
-        compose.onNodeWithText("Favorites").assertIsDisplayed()
+        browserRow("Favorites")
 
         compose.onNodeWithText("First song").performClick()
         compose.onNodeWithTag("now-playing-pane").assertIsDisplayed()
         pressBackWithoutLeavingApp()
-        compose.onNodeWithText("Favorites").assertIsDisplayed()
+        browserRow("Favorites")
 
         pressBackWithoutLeavingApp()
-        compose.onNodeWithText("Collection").assertIsDisplayed()
-        compose.onNodeWithText("Favorites").assertIsDisplayed()
+        browserRow("Collection")
+        browserRow("Favorites")
         pressBackWithoutLeavingApp()
-        compose.onNodeWithText("All Music").assertIsDisplayed()
+        browserRow("All Music")
         compose.onNodeWithContentDescription("Parent folder").assertDoesNotExist()
+        browserRow("Evening playlist").assertIsSelected()
         compose.onNodeWithTag("library-playlists-pane").assertIsDisplayed()
         pressBackWithoutLeavingApp()
         compose.onNodeWithTag("library-playlists-pane").assertIsDisplayed()
@@ -388,7 +417,7 @@ class LandscapeUiTest {
         compose.onNodeWithText("Landscape lyrics").assertIsDisplayed()
         compose.onNodeWithText("Second song").assertIsDisplayed()
         compose.onAllNodesWithContentDescription("Remove from queue").assertCountEquals(0)
-        compose.onNodeWithContentDescription("Options for Second song").assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription("Options for Second song").performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithText("Save file").assertIsDisplayed()
         listOf("Add to queue", "Move to playlist", "Remove from playlist").forEach {
             compose.onNodeWithText(it).assertDoesNotExist()
@@ -560,8 +589,13 @@ class LandscapeUiTest {
     }
 
     private fun assertInitialQueueTab() {
+        compose.onNodeWithText("Player").assertIsSelected()
         val landscape = compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        compose.onNodeWithText(if (landscape) "Player" else "Queue").assertIsSelected()
+        if (!landscape) {
+            compose.onNodeWithText("Queue").performClick()
+            compose.mainClock.advanceTimeByFrame()
+            compose.onNodeWithText("Queue").assertIsSelected()
+        }
     }
 
     private fun assertLiveQueueOpensAtCurrentSong() {
@@ -602,6 +636,7 @@ class LandscapeUiTest {
                 state.value = playback.copy(track = selected, index = if (selected == track) 0 else 1)
             }
             compose.onNodeWithTag("now-playing-pane").assertIsDisplayed()
+            compose.onNodeWithText("Player").assertIsSelected()
             compose.onNode(hasText(selected.displayTitle) and
                 SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).assertIsDisplayed()
             compose.runOnIdle { assertEquals(selection + 1, notificationRequests) }
@@ -733,7 +768,9 @@ class LandscapeUiTest {
                     entries = listOf(
                         LibraryEntry("parent", "folder", "Collection"),
                         LibraryEntry("child", "folder", "Favorites", parentId = "parent"),
-                        LibraryEntry("playlist", "playlist", "Evening playlist", parentId = "child")),
+                        LibraryEntry("playlist", "playlist", "Evening playlist", parentId = "child"),
+                        LibraryEntry("other", "folder", "Other"),
+                        LibraryEntry("other-playlist", "playlist", "Other playlist", parentId = "other")),
                     playlists = listOf(LibraryPlaylist("playlist", "Evening playlist", 1))),
                     tracks = TrackPage(files = listOf(track)))
         }

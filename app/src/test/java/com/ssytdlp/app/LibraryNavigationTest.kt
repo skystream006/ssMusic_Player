@@ -83,7 +83,7 @@ class LibraryNavigationTest {
         compose.onNodeWithContentDescription("Expand NoVocals").performClick()
         compose.onNodeWithTag("library-tracks").performScrollToIndex(45)
         compose.runOnIdle {
-            browsing.parent = "nested-folder"
+            browsing.expandedFolders = listOf("folder", "nested-folder")
             runBlocking { browsing.tracks.scrollToItem(45, 17) }
         }
         waitForArtwork(45)
@@ -98,7 +98,7 @@ class LibraryNavigationTest {
             assertEquals(index, browsing.tracks.firstVisibleItemIndex)
             assertEquals(offset, browsing.tracks.firstVisibleItemScrollOffset)
             assertTrue(browsing.showNoVocals)
-            assertEquals("nested-folder", browsing.parent)
+            assertEquals(listOf("folder", "nested-folder"), browsing.expandedFolders)
             assertEquals(1, playing)
             assertEquals(1, pageStarts)
             assertEquals(0, pageDisposals)
@@ -138,7 +138,7 @@ class LibraryNavigationTest {
         restoration.setContent { Navigation() }
         compose.onNodeWithTag("library-tracks").performScrollToIndex(35)
         compose.runOnIdle {
-            browsing.parent = "nested-folder"
+            browsing.expandedFolders = listOf("folder", "nested-folder")
             browsing.showNoVocals = true
             runBlocking { browsing.tracks.scrollToItem(35, 11) }
         }
@@ -148,7 +148,7 @@ class LibraryNavigationTest {
         compose.runOnIdle {
             assertEquals(35, browsing.tracks.firstVisibleItemIndex)
             assertEquals(11, browsing.tracks.firstVisibleItemScrollOffset)
-            assertEquals("nested-folder", browsing.parent)
+            assertEquals(listOf("folder", "nested-folder"), browsing.expandedFolders)
             assertTrue(browsing.showNoVocals)
         }
     }
@@ -177,18 +177,18 @@ class LibraryNavigationTest {
         compose.onNodeWithText("Library action").assertDoesNotExist()
     }
 
-    @Test fun changingBrowsingContextResetsTrackPositionButNotBrowserFolder() {
+    @Test fun changingSearchResetsTrackPositionButNotExpandedFolders() {
         compose.setContent { Navigation() }
         compose.onNodeWithTag("library-tracks").performScrollToIndex(30)
         compose.runOnIdle {
-            browsing.parent = "folder"
+            browsing.expandedFolders = listOf("folder")
             browsing.showNoVocals = true
             library.value = library.value.copy(search = "different")
         }
         compose.runOnIdle {
             assertEquals(0, browsing.tracks.firstVisibleItemIndex)
             assertFalse(browsing.showNoVocals)
-            assertEquals("folder", browsing.parent)
+            assertEquals(listOf("folder"), browsing.expandedFolders)
         }
     }
 

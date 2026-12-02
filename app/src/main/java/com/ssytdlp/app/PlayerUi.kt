@@ -40,6 +40,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -198,7 +199,7 @@ private fun RepeatButton(mode: Int, repeat: () -> Unit) {
 fun NowPlayingScreen(model: MusicViewModel, state: PlaybackState, onBack: () -> Unit = {},
     onSettings: () -> Unit = {}, snackbar: SnackbarHostState? = null, download: (String, String) -> Unit) {
     val landscape = isLandscape()
-    var tab by rememberSaveable { mutableIntStateOf(2) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
     val visibleTab = if (landscape && tab == 2) 0 else tab
     var ratingTrack by remember { mutableStateOf<Track?>(null) }
     val account by model.sessions.account.collectAsStateWithLifecycle()
@@ -228,7 +229,7 @@ fun NowPlayingScreen(model: MusicViewModel, state: PlaybackState, onBack: () -> 
         QueueContent(state, model.library, modifier, onSelect = model.playback::select,
             onMove = { from, to -> model.playback.move(from, to, state.queue) },
             onRemove = { model.playback.remove(it, state.queue) },
-            onSort = if (landscape) null else ({ model.playback.sort(it, model.library, state.queue) }),
+            onSort = { model.playback.sort(it, model.library, state.queue) },
             page = queuePage,
             onRating = { ratingTrack = it },
             onLongClick = { _, index -> if (!model.busy) menuIndex = index },
@@ -304,17 +305,7 @@ fun NowPlayingScreen(model: MusicViewModel, state: PlaybackState, onBack: () -> 
                     }
                 }
                 if (landscape) Column(Modifier.weight(0.35f).fillMaxHeight().testTag("now-playing-queue-pane")) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text("Queue", Modifier.weight(1f).padding(vertical = 12.dp).semantics { heading() },
-                            style = MaterialTheme.typography.titleMedium)
-                        TrackSortMenu("Sort queue", enabled = state.connected && state.queue.size > 1) {
-                            model.playback.sort(it, model.library, state.queue)
-                        }
-                    }
-                    HorizontalDivider()
-                    if (state.queue.isEmpty()) Text("Your queue is empty.", Modifier.padding(16.dp))
-                    else queue(Modifier.weight(1f))
+                    queue(Modifier.weight(1f))
                 }
             }
         }
@@ -337,14 +328,20 @@ fun NowPlayingScreen(model: MusicViewModel, state: PlaybackState, onBack: () -> 
 private fun NowPlayingTopBar(track: Track?, refreshEnabled: Boolean, onRefresh: () -> Unit,
     onBack: () -> Unit, onSettings: () -> Unit, actions: @Composable () -> Unit) {
     val landscape = isLandscape()
-    Surface(color = appBackgroundColor()) {
-        Row(Modifier.fillMaxWidth().testTag("now-playing-top-bar")
+    Surface(color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer) {
+        Row(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(
+            MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.surfaceContainerHigh)))
+            .testTag("now-playing-top-bar")
             .windowInsetsPadding(TopAppBarDefaults.windowInsets).heightIn(min = 64.dp).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
             ToolButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onClick = onBack)
             Column(Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 4.dp)) {
-                Text("NOW PLAYING", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(Icons.Rounded.GraphicEq, null, Modifier.size(12.dp), tint = MaterialTheme.colorScheme.primary)
+                    Text("NOW PLAYING", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 track?.let {
                     key(track.key) {
                         Text(track.displayTitle,
