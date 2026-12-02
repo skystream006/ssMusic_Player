@@ -29,8 +29,10 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -76,9 +78,13 @@ internal fun QueueContent(state: PlaybackState, library: LibraryState, modifier:
     }
     LaunchedEffect(totalPages) { page.intValue = page.intValue.coerceIn(1, totalPages) }
     Column(modifier) {
-        Surface(color = MaterialTheme.colorScheme.tertiaryContainer,
-            contentColor = MaterialTheme.colorScheme.onTertiaryContainer) {
-            Row(Modifier.fillMaxWidth().testTag("playback-queue-header").heightIn(min = 56.dp)
+        Surface(color = MaterialTheme.colorScheme.surfaceContainer,
+            contentColor = MaterialTheme.colorScheme.onSurface) {
+            Row(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(
+                lerp(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.colorScheme.primary, 0.12f),
+                lerp(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.colorScheme.secondary, 0.18f),
+                lerp(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.colorScheme.tertiary, 0.24f))))
+                .testTag("playback-queue-header").heightIn(min = 56.dp)
                 .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, Modifier.size(24.dp))
