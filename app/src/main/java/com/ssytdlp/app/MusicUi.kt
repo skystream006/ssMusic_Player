@@ -42,6 +42,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontWeight
@@ -182,9 +185,6 @@ fun MusicApp(model: MusicViewModel, requestNotifications: () -> Unit) {
     }
     val back: () -> Unit = {
         if (playerExpanded) playerExpanded = false
-        else if (screen == 0 && landscape && libraryUi.parent != null) {
-            libraryUi.navigateUp(model.library.library.entries)
-        }
         else screen = when (screen) {
             3 -> 2
             2 -> {
@@ -362,13 +362,13 @@ class LibraryBrowsingState internal constructor(
     val tracks: LazyListState,
     val browser: LazyListState,
     private val expanded: MutableState<Boolean>,
-    private val folder: MutableState<String?>
+    private val folders: MutableState<List<String>>
 ) {
     var showNoVocals by expanded
-    var parent by folder
+    var expandedFolders by folders
 
-    fun navigateUp(entries: List<LibraryEntry>) {
-        parent = entries.find { it.id == parent }?.parentId
+    fun toggleFolder(id: String) {
+        expandedFolders = if (id in expandedFolders) expandedFolders - id else expandedFolders + id
     }
 }
 
@@ -378,8 +378,19 @@ fun rememberLibraryBrowsingState(state: LibraryState): LibraryBrowsingState {
         saver = LazyListState.Saver) { LazyListState() }
     val browser = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
     val expanded = rememberSaveable(state.selectedId, state.search, state.currentPage, state.pageSize) { mutableStateOf(false) }
-    val parent = rememberSaveable { mutableStateOf<String?>(null) }
-    return remember(tracks, browser, expanded, parent) { LibraryBrowsingState(tracks, browser, expanded, parent) }
+    val selectedFolders = remember(state.selectedId, state.library.entries) {
+        val entries = state.library.entries.associateBy { it.id }
+        buildList {
+            val visited = mutableSetOf<String>()
+            var entry = entries[state.selectedId]
+            while (entry != null && visited.add(entry.id)) {
+                if (entry.type == "folder" && !entry.locked) add(entry.id)
+                entry = entries[entry.parentId]
+            }
+        }
+    }
+    val folders = rememberSaveable(state.selectedId, selectedFolders) { mutableStateOf(selectedFolders) }
+    return remember(tracks, browser, expanded, folders) { LibraryBrowsingState(tracks, browser, expanded, folders) }
 }
 
 @Composable
@@ -487,8 +498,7 @@ fun LibraryBrowser(model: MusicViewModel, browsing: LibraryBrowsingState = remem
     ModalBottomSheet(onDismissRequest = dismiss, sheetState = sheet,
         properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false)) {
         BackHandler {
-            if (browsing.parent != null) browsing.navigateUp(model.library.library.entries)
-            else scope.launch { sheet.hide() }.invokeOnCompletion {
+            scope.launch { sheet.hide() }.invokeOnCompletion {
                 if (!sheet.isVisible) dismiss()
             }
         }
@@ -500,32 +510,58 @@ fun LibraryBrowser(model: MusicViewModel, browsing: LibraryBrowsingState = remem
 private fun LibraryBrowserPane(model: MusicViewModel, modifier: Modifier = Modifier,
     browsing: LibraryBrowsingState, onSelect: () -> Unit = {}) {
     val library = model.library.library
-    val parent = browsing.parent
+    val visibleEntries = remember(library.entries, browsing.expandedFolders) {
+        val children = library.entries.groupBy { it.parentId }
+        buildList {
+            val visited = mutableSetOf<String>()
+            fun appendChildren(parent: String?, depth: Int) {
+                children[parent].orEmpty().forEach { entry ->
+                    if (visited.add(entry.id)) {
+                        add(entry to depth)
+                        if (entry.type == "folder" && !entry.locked && entry.id in browsing.expandedFolders)
+                            appendChildren(entry.id, depth + 1)
+                    }
+                }
+            }
+            appendChildren(null, 0)
+        }
+    }
     val account by model.sessions.account.collectAsStateWithLifecycle()
     var createPublicFolder by remember { mutableStateOf(false) }
+    var createFolderParent by remember { mutableStateOf<String?>(null) }
     var createPlaylist by rememberSaveable(account?.origin, account?.user?.id, account?.session?.token) { mutableStateOf(false) }
     val canCreatePlaylist = account?.user?.let { !it.isShared && it.id.isNotBlank() } == true
+    val createFolder: (String?) -> Unit = { parent ->
+        if (canCreatePlaylist) model.openFolderAccess(parentId = parent)
+        else {
+            createFolderParent = parent
+            createPublicFolder = true
+        }
+    }
     LazyColumn(modifier, state = browsing.browser) {
         item {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (parent != null) ToolButton(Icons.AutoMirrored.Rounded.ArrowBack, "Parent folder") { browsing.navigateUp(library.entries) }
-            Text(library.entries.find { it.id == parent }?.name ?: "Library", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 2)
-            ToolButton(Icons.Rounded.CreateNewFolder, "Create folder", enabled = !model.busy) {
-                if (canCreatePlaylist) model.openFolderAccess(parentId = parent) else createPublicFolder = true
-            }
+            Text("Library", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 2)
+            ToolButton(Icons.Rounded.CreateNewFolder, "Create folder", enabled = !model.busy) { createFolder(null) }
             if (canCreatePlaylist) ToolButton(Icons.AutoMirrored.Rounded.PlaylistAdd, "New playlist",
                 enabled = !model.busy) { model.clearPlaylistCreationResult(); createPlaylist = true }
         }
         }
         item {
-        ListItem(headlineContent = { Text(if (parent == null) "All Music" else "All music in this folder") },
-            supportingContent = { if (parent == null) Text("${library.songCount} tracks") }, leadingContent = { Icon(Icons.Rounded.LibraryMusic, null) },
-            modifier = Modifier.clickable { model.selectLibrary(parent); onSelect() })
+        ListItem(headlineContent = { Text("All Music") },
+            supportingContent = { Text("${library.songCount} tracks") }, leadingContent = { Icon(Icons.Rounded.LibraryMusic, null) },
+            colors = ListItemDefaults.colors(containerColor = if (model.library.selectedId == null)
+                MaterialTheme.colorScheme.primaryContainer else Color.Transparent),
+            modifier = Modifier.semantics { selected = model.library.selectedId == null }
+                .clickable { model.selectLibrary(null); onSelect() })
         HorizontalDivider()
         }
-        items(library.entries.filter { it.parentId == parent }, key = { it.id }) { entry ->
+        items(visibleEntries, key = { it.first.id }) { (entry, depth) ->
         val playlist = library.playlists.find { it.id == entry.id }
         val title = playlist?.playlistTitle?.ifBlank { entry.name } ?: entry.name
+        val folder = entry.type == "folder"
+        val expanded = folder && !entry.locked && entry.id in browsing.expandedFolders
+        val active = model.library.selectedId == entry.id
         ListItem(headlineContent = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             supportingContent = { Text(if (entry.type == "folder") {
                 if (entry.locked) "Folder - Locked" else if (entry.isPrivate) "Folder - PIN unlocked" else "Folder"
@@ -533,6 +569,9 @@ private fun LibraryBrowserPane(model: MusicViewModel, modifier: Modifier = Modif
                 if (playlist?.tertiaryOnly == true) " · Private · Tertiary only"
                 else if (playlist?.isPrivate == true) " · Private" else "") },
             leadingContent = {
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                if (folder) Icon(if (expanded) Icons.Rounded.ExpandMore else Icons.AutoMirrored.Rounded.KeyboardArrowRight, null,
+                    Modifier.size(20.dp))
                 Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
                     if (entry.type == "folder") Icon(if (entry.locked) Icons.Rounded.Lock else Icons.Rounded.Folder, null)
                     else {
@@ -542,20 +581,29 @@ private fun LibraryBrowserPane(model: MusicViewModel, modifier: Modifier = Modif
                             contentScale = ContentScale.Crop)
                     }
                 }
+              }
             },
-            trailingContent = { EntryMenu(model, entry) }, modifier = Modifier.clickable {
-                if (entry.locked) model.openFolderAccess(entry, unlock = true, onUnlocked = { browsing.parent = entry.id })
-                else if (entry.type == "folder") browsing.parent = entry.id else { model.selectLibrary(entry.id); onSelect() }
+            colors = ListItemDefaults.colors(containerColor = if (active)
+                MaterialTheme.colorScheme.primaryContainer else Color.Transparent),
+            trailingContent = { EntryMenu(model, entry,
+                onCreateFolder = { createFolder(entry.id) },
+                onSelectFolder = { model.selectLibrary(entry.id); onSelect() }) },
+            modifier = Modifier.padding(start = (depth.coerceAtMost(6) * 16).dp).semantics {
+                selected = active
+                if (folder) stateDescription = if (expanded) "Expanded" else "Collapsed"
+            }.clickable {
+                if (entry.locked) model.openFolderAccess(entry, unlock = true,
+                    onUnlocked = { browsing.expandedFolders = browsing.expandedFolders + entry.id })
+                else if (folder) browsing.toggleFolder(entry.id) else { model.selectLibrary(entry.id); onSelect() }
             })
         }
     }
     if (createPublicFolder) NameDialog("New folder", "", { createPublicFolder = false }) {
-        model.createFolder(it, parent)
+        model.createFolder(it, createFolderParent)
         createPublicFolder = false
     }
     if (createPlaylist && canCreatePlaylist) NewPlaylistDialog(model, dismiss = { createPlaylist = false }) {
         createPlaylist = false
-        browsing.parent = null
         onSelect()
     }
 }
@@ -586,7 +634,8 @@ internal fun NewPlaylistDialog(model: MusicViewModel, dismiss: () -> Unit, onCre
 }
 
 @Composable
-fun EntryMenu(model: MusicViewModel, entry: LibraryEntry) {
+fun EntryMenu(model: MusicViewModel, entry: LibraryEntry, onCreateFolder: (() -> Unit)? = null,
+    onSelectFolder: (() -> Unit)? = null) {
     val account by model.sessions.account.collectAsStateWithLifecycle()
     val playlist = model.library.library.playlists.find { it.id == entry.id }
     var open by remember { mutableStateOf(false) }
@@ -600,6 +649,14 @@ fun EntryMenu(model: MusicViewModel, entry: LibraryEntry) {
     Box {
         ToolButton(Icons.Rounded.MoreVert, "Options for ${entry.name}", enabled = !model.busy) { open = true }
         DropdownMenu(open, { open = false }) {
+            if (entry.type == "folder" && !entry.locked) {
+                if (onSelectFolder != null) DropdownMenuItem(text = { Text("All music in this folder") },
+                    leadingIcon = { Icon(Icons.Rounded.LibraryMusic, null) },
+                    onClick = { open = false; onSelectFolder() })
+                if (onCreateFolder != null) DropdownMenuItem(text = { Text("Create folder") },
+                    leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, null) },
+                    onClick = { open = false; onCreateFolder() })
+            }
             if (entry.type == "folder" && !entry.locked && account?.user?.isShared == false) {
                 DropdownMenuItem(text = { Text("Folder access") },
                     leadingIcon = { Icon(Icons.Rounded.Lock, null) },
@@ -652,21 +709,26 @@ fun TrackRow(track: Track, active: Boolean = false, enabled: Boolean = true, tra
     artwork: @Composable () -> ImageBitmap? = { null }, showCompactArtwork: Boolean = false,
     dragHandle: (@Composable () -> Unit)? = null,
     onRatingClick: () -> Unit = {}, onLongClick: (() -> Unit)? = null,
+    queueLabel: String? = null,
     onClick: () -> Unit, trailing: @Composable () -> Unit = {}) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val compact = maxWidth < if (dragHandle == null) 240.dp else 360.dp
         val compactArtwork = compact && showCompactArtwork
         // Leave room for the cover and title before wrapping the queue actions.
         val compactActionsWidth = (maxWidth - 128.dp).coerceAtLeast(48.dp)
-        Row(Modifier.fillMaxWidth().background(if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f) else Color.Transparent)
+        Row(Modifier.fillMaxWidth().background(if (active && queueLabel == null) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f) else Color.Transparent)
             .combinedClickable(enabled = enabled, onLongClickLabel = "Song options",
                 onLongClick = onLongClick, onClick = onClick).heightIn(min = 78.dp)
             .padding(start = if (compact) 8.dp else 20.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
             if (!compact || compactArtwork) TrackArtwork(track, active, artwork())
             Column(Modifier.weight(1f).padding(start = if (compact) 4.dp else 14.dp, end = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (queueLabel != null) Text(queueLabel, style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(track.displayTitle, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall,
-                    color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                    color = if (active) {
+                        if (queueLabel == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
+                    } else MaterialTheme.colorScheme.onSurface)
                 Text(track.displayArtist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             val actions: @Composable () -> Unit = {

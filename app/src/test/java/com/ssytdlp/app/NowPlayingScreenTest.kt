@@ -91,7 +91,8 @@ class NowPlayingScreenTest {
     private val models = ViewModelStore()
     private val provider = object : Provider("PlayerTestKeyStore", 1.0, "Empty test session keystore") {}
     private lateinit var model: MusicViewModel
-    private val isSongHeading = SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
+    private val isSongHeading = SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading) and
+        hasAnyAncestor(hasTestTag("now-playing-top-bar"))
     private val isSongActionsPopup = isPopup() and hasAnyDescendant(hasText("Save file"))
 
     @Before fun setup() {
@@ -327,6 +328,45 @@ class NowPlayingScreenTest {
         heading.assertTextEquals(track.displayTitle)
         openSongActions()
         songAction("Save file").assertIsDisplayed().assertIsEnabled()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun nowPlayingHeaderHasItsOwnColorTreatmentAcrossAppearancesAndTabs() {
+        val preferences = mutableStateOf(Preferences())
+        val wave = mutableStateOf(true)
+        val track = Track("preview", "song.mp3")
+        var background = Color.Unspecified
+        compose.setContent {
+            MusicTheme(preferences.value, waveAppearance = wave.value) {
+                background = MaterialTheme.colorScheme.background
+                NowPlayingScreen(model, PlaybackState(track = track, queue = listOf(track))) { _, _ -> }
+            }
+        }
+        listOf(Preferences() to true,
+            Preferences(theme = "black", mode = "dark") to false,
+            Preferences(theme = "black", mode = "light") to false).forEach { (appearance, blueWave) ->
+            compose.runOnIdle {
+                preferences.value = appearance
+                wave.value = blueWave
+            }
+            listOf("Player", "Lyrics", "Queue").forEach { tab ->
+                compose.onNodeWithText(tab).performClick()
+                val bounds = compose.onNodeWithTag("now-playing-top-bar").fetchSemanticsNode().boundsInRoot
+                compose.runOnIdle {
+                    val content = compose.activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
+                    val image = content.drawToBitmap()
+                    try {
+                        val start = image.getPixel((bounds.left + 2f).toInt(), (bounds.top + 2f).toInt())
+                        val end = image.getPixel((bounds.right - 2f).toInt(), (bounds.top + 2f).toInt())
+                        assertTrue("Playback header must differ from the Library background", start != background.toArgb())
+                        assertTrue("Playback header must retain its gradient", start != end)
+                    } finally { image.recycle() }
+                }
+                compose.onNodeWithText("NOW PLAYING").assertIsDisplayed()
+                if (tab == "Queue") compose.onNodeWithText("Playback queue").assertIsDisplayed()
+            }
+        }
     }
 
     @Test fun topBarNavigationRemainsAvailableWhileBusy() {
@@ -923,7 +963,7 @@ class NowPlayingScreenTest {
         }
         waitForPopupDismissal()
         compose.onNode(isPopup()).assertDoesNotExist()
-        compose.onNodeWithText("Queue").assertIsSelected()
+        compose.onNodeWithText("Player").assertIsSelected()
         openSongActions()
         compose.runOnUiThread {
             val event = MotionEvent.obtain(0, 0, MotionEvent.ACTION_OUTSIDE, -10f, -10f, 0)
@@ -1695,7 +1735,7 @@ class NowPlayingScreenTest {
         assertEquals(topBar.bottom, playerPane.top)
         assertEquals(topBar.bottom, queuePane.top)
         assertEquals(topBar.right, queuePane.right)
-        compose.onNodeWithText("Queue").assertHasNoClickAction()
+        compose.onNodeWithText("Playback queue").assertHasNoClickAction()
         listOf("Player", "USLT Lyrics").forEach { tab ->
             compose.onNodeWithText(tab).performClick()
             assertOnlySongOverflowBesideTitle(track, showPlaylist = false)
@@ -1737,12 +1777,13 @@ class NowPlayingScreenTest {
         compose.onNodeWithText("Next song lyrics").assertIsDisplayed()
     }
 
-    @Test fun pageShowsPlayerLyricsAndQueueAndRestoresSelectedTab() {
+    @Test fun pageDefaultsToPlayerAndRestoresSelectedLyricsAndQueueTabs() {
         val track = Track(jobId = "preview", name = "song.mp3", title = "Blue hour", artist = "Northbound")
         val state = PlaybackState(track = track, queue = listOf(track), duration = 180_000)
         val restoration = StateRestorationTester(compose)
         restoration.setContent { MusicTheme { NowPlayingScreen(model, state) { _, _ -> } } }
-        compose.onNodeWithText("Queue").assertIsSelected()
+        compose.onNodeWithText("Player").assertIsSelected()
+        compose.onNodeWithContentDescription("Album art").assertIsDisplayed()
         compose.onNodeWithContentDescription("Playback position").assertIsDisplayed()
         compose.onNodeWithContentDescription("Play").assertIsDisplayed()
         compose.onNodeWithContentDescription("Close player").assertDoesNotExist()
@@ -2152,6 +2193,9 @@ class NowPlayingScreenTest {
                 .fetchSemanticsNodes().size == 1
         }
         compose.runOnIdle { showLibrary.value = false }
+        val landscape = compose.activity.resources.configuration.orientation ==
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        if (!landscape) compose.onNodeWithText("Queue").performClick()
         compose.waitUntil(5_000) {
             compose.onAllNodesWithContentDescription("Album artwork for song", useUnmergedTree = true)
                 .fetchSemanticsNodes().size == 2

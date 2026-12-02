@@ -231,6 +231,62 @@ class MusicUiTest {
         }
     }
 
+    @Test fun queueHeaderAndCurrentRowHaveDistinctAccentsWithoutRestylingLibraryRows() {
+        val queue = mutableStateOf(false)
+        val preferences = mutableStateOf(Preferences())
+        val wave = mutableStateOf(true)
+        val skin = mutableStateOf<AppSkin?>(null)
+        val tracks = listOf(Track("job", "first.mp3"), Track("job", "second.mp3"))
+        var accent = Color.Unspecified
+        var header = Color.Unspecified
+        compose.setContent {
+            MusicTheme(preferences.value, waveAppearance = wave.value, skin = skin.value) {
+                accent = MaterialTheme.colorScheme.tertiary
+                header = MaterialTheme.colorScheme.tertiaryContainer
+                SkinBackground(Modifier.fillMaxSize()) {
+                    if (queue.value) QueueContent(
+                        PlaybackState(connected = true, track = tracks[0], queue = tracks), LibraryState(),
+                        Modifier.fillMaxSize(), onSelect = {}, onMove = { _, _ -> }, onRemove = {})
+                    else LibraryContent(LibraryState(tracks = TrackPage(files = tracks)), PlaybackState(),
+                        onPlay = {}, onPage = {}) { _, _ -> }
+                }
+            }
+        }
+        fun pixel(point: Offset): Int = compose.runOnIdle {
+            val content = compose.activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
+            val image = content.drawToBitmap()
+            try { image.getPixel(point.x.toInt(), point.y.toInt()) } finally { image.recycle() }
+        }
+        val appearances = listOf(Preferences() to true,
+            Preferences(theme = "black", mode = "dark") to false,
+            Preferences(theme = "black", mode = "light") to false)
+        appearances.forEach { (appearance, blueWave) ->
+            listOf(null, AppSkin.OCEAN_MOONLIGHT).forEach { option ->
+                compose.runOnIdle {
+                    preferences.value = appearance
+                    wave.value = blueWave
+                    skin.value = option
+                }
+                compose.onNodeWithText("Playback queue").assertDoesNotExist()
+                compose.onNodeWithText("Now playing").assertDoesNotExist()
+                val library = compose.onNodeWithTag("library-tracks").fetchSemanticsNode().boundsInRoot
+                val libraryColor = pixel(library.topLeft + Offset(2f, 2f))
+                compose.runOnIdle { queue.value = true }
+                val queueHeader = compose.onNodeWithTag("playback-queue-header").fetchSemanticsNode().boundsInRoot
+                assertEquals(header.toArgb(), pixel(queueHeader.topLeft + Offset(2f, 2f)))
+                assertNotEquals(libraryColor, header.toArgb())
+                val active = compose.onNodeWithTag("queue-row-0").fetchSemanticsNode().boundsInRoot
+                val inactive = compose.onNodeWithTag("queue-row-1").fetchSemanticsNode().boundsInRoot
+                val railX = with(compose.density) { 9.5.dp.toPx() }
+                assertEquals(accent.toArgb(), pixel(Offset(active.left + railX, active.center.y)))
+                assertNotEquals(accent.toArgb(), pixel(Offset(inactive.left + railX, inactive.center.y)))
+                compose.runOnIdle { queue.value = false }
+                compose.onNodeWithText("Playback queue").assertDoesNotExist()
+                assertEquals(libraryColor, pixel(library.topLeft + Offset(2f, 2f)))
+            }
+        }
+    }
+
     @Test fun waveAppearanceUsesBlackAndCyanEvenWithLightServerPreferences() {
         lateinit var colors: ColorScheme
         compose.setContent {

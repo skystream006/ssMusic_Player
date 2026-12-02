@@ -98,15 +98,15 @@ class PlaylistEditingTest {
     }
 
     @Config(qualifiers = "w320dp-h800dp")
-    @Test fun lockedFolderPromptsForPinRetriesErrorsAndEntersAfterUnlock() {
+    @Test fun lockedFolderPromptsForPinRetriesErrorsAndExpandsAfterUnlock() {
         val locked = folders.first().copy(isPrivate = true, locked = true)
-        catalog.set(catalog.get().copy(entries = listOf(entry, locked)))
+        catalog.set(catalog.get().copy(entries = listOf(entry, locked, folders.last())))
         val attempts = AtomicInteger()
         startModel { request ->
             if (request.url.encodedPath == "/api/library/folders/parent/unlock") {
                 if (attempts.incrementAndGet() == 1) 403 to """{"error":"Incorrect folder PIN."}"""
                 else {
-                    val updated = catalog.get().copy(entries = listOf(entry, locked.copy(locked = false)))
+                    val updated = catalog.get().copy(entries = listOf(entry, locked.copy(locked = false), folders.last()))
                     catalog.set(updated)
                     200 to ApiJson.encodeToString(updated)
                 }
@@ -118,8 +118,9 @@ class PlaylistEditingTest {
             LibraryBrowser(model, browsing) {}
             FolderAccessEditor(model)
         } }
+        compose.onNodeWithText("Favorites").assertDoesNotExist()
         compose.onNodeWithText("Collection").performClick()
-        assertNull(browsing.parent)
+        assertFalse("parent" in browsing.expandedFolders)
         compose.onNodeWithText("Unlock").assertIsNotEnabled()
         compose.onNodeWithText("PIN").performTextInput("12345")
         compose.onNodeWithText("Unlock").assertIsNotEnabled()
@@ -129,10 +130,49 @@ class PlaylistEditingTest {
         compose.onNodeWithText("Incorrect folder PIN.").assertIsDisplayed()
         compose.onNodeWithText("Unlock").performClick()
         waitFor { !model.busy && model.folderAccessTarget == null }
-        assertEquals("parent", browsing.parent)
+        assertTrue("parent" in browsing.expandedFolders)
+        compose.onNodeWithText("Favorites").assertIsDisplayed()
         assertEquals(2, attempts.get())
         val sent = requests.filter { it.method == "POST" }
         assertTrue(sent.all { body(it) == json("pin" to "123456") })
+    }
+
+    @Config(qualifiers = "w320dp-h800dp")
+    @Test fun expandedFolderMenuCreatesSubfoldersAtThatLocation() {
+        startModel { request ->
+            if (request.url.encodedPath == "/api/library/entries") 200 to ApiJson.encodeToString(catalog.get())
+            else null
+        }
+        compose.setContent { MusicTheme {
+            LibraryBrowser(model) {}
+            FolderAccessEditor(model)
+        } }
+        compose.onNodeWithText("Collection").performClick()
+        compose.onNodeWithContentDescription("Options for Favorites").performClick()
+        compose.onNodeWithText("Create folder").performClick()
+        compose.onNodeWithText("Folder name").performTextInput("Nested")
+        compose.onNodeWithText("Save folder").performClick()
+        waitFor { !model.busy && model.folderAccessTarget == null }
+        val payload = body(requests.single { it.method == "POST" })
+        assertEquals("create-folder", payload.getValue("action").jsonPrimitive.content)
+        assertEquals("child", payload.getValue("parentId").jsonPrimitive.content)
+        assertEquals("Nested", payload.getValue("name").jsonPrimitive.content)
+    }
+
+    @Config(qualifiers = "w320dp-h800dp")
+    @Test fun expandedFolderMenuKeepsFolderWideMusicAvailable() {
+        startModel()
+        var dismissed = false
+        compose.setContent { MusicTheme { LibraryBrowser(model) { dismissed = true } } }
+        compose.onNodeWithText("Collection").performClick()
+        compose.onNodeWithContentDescription("Options for Collection").performClick()
+        compose.onNodeWithText("All music in this folder").performClick()
+        waitFor { !model.library.loading }
+        compose.onNodeWithText("Collection").assertIsSelected()
+        compose.onNodeWithText("Favorites").assertIsDisplayed()
+        assertTrue(dismissed)
+        assertEquals("parent", model.library.selectedId)
+        assertTrue(requests.none { it.method != "GET" })
     }
 
     @Config(qualifiers = "w320dp-h800dp")
@@ -271,7 +311,7 @@ class PlaylistEditingTest {
     }
 
     @Config(qualifiers = "w320dp-h800dp")
-    @Test fun newPlaylistFromAFolderReturnsToTheLibraryRoot() {
+    @Test fun newPlaylistFromAnExpandedFolderSelectsTheNewRootPlaylist() {
         startModel()
         lateinit var browsing: LibraryBrowsingState
         compose.setContent { MusicTheme {
@@ -279,13 +319,13 @@ class PlaylistEditingTest {
             LibraryBrowser(model, browsing) {}
         } }
         compose.onNodeWithText("Collection").performClick()
-        assertEquals("parent", browsing.parent)
+        assertTrue("parent" in browsing.expandedFolders)
         compose.onNodeWithContentDescription("New playlist").performClick()
         compose.onNodeWithText("Playlist name").performTextInput("New collection")
         compose.onNodeWithText("Create").performClick()
         waitFor { !model.busy && !model.library.loading }
         compose.waitForIdle()
-        assertNull(browsing.parent)
+        assertTrue(browsing.expandedFolders.isEmpty())
         compose.onNodeWithText("New collection").assertIsDisplayed()
         assertEquals("created-playlist", model.library.selectedId)
         assertEquals(1, requests.count { it.method == "POST" })

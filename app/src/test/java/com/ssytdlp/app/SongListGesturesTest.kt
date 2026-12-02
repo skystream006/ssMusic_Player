@@ -15,6 +15,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import androidx.media3.common.Player
 import com.ssytdlp.app.core.Track
 import com.ssytdlp.app.core.TrackPage
 import com.ssytdlp.app.core.TrackSort
@@ -34,6 +35,39 @@ class SongListGesturesTest {
     private val first = Track("job", "first.mp3", playlistId = "playlist")
     private val second = Track("job", "second.mp3", playlistId = "playlist")
     private val third = Track("job", "third.mp3", playlistId = "playlist")
+
+    @Test fun queueLabelsFollowTheCurrentOccurrenceAndRespectShuffleAndRepeat() {
+        val state = mutableStateOf(PlaybackState(connected = true, queue = listOf(first, second, first),
+            track = first, index = 0))
+        compose.setContent {
+            MusicTheme {
+                QueueContent(state.value, LibraryState(), onSelect = {},
+                    onMove = { _, _ -> }, onRemove = {})
+            }
+        }
+        fun labelInRow(index: Int, label: String) =
+            compose.onNode(hasText(label) and hasAnyAncestor(hasTestTag("queue-row-$index"))).assertIsDisplayed()
+        compose.onNodeWithText("Playback queue").assertIsDisplayed()
+        compose.onNodeWithText("3 songs").assertIsDisplayed()
+        labelInRow(0, "Now playing")
+        labelInRow(1, "Up next")
+        labelInRow(2, "Queue #3")
+        compose.runOnIdle { state.value = state.value.copy(index = 2) }
+        labelInRow(0, "Queue #1")
+        labelInRow(2, "Now playing")
+        compose.onNodeWithText("Up next").assertDoesNotExist()
+        compose.runOnIdle { state.value = state.value.copy(repeat = Player.REPEAT_MODE_ALL) }
+        labelInRow(0, "Up next")
+        compose.runOnIdle { state.value = state.value.copy(shuffle = true) }
+        compose.onNodeWithText("Up next").assertDoesNotExist()
+        labelInRow(2, "Now playing")
+        compose.runOnIdle { state.value = state.value.copy(index = 0, shuffle = false, repeat = Player.REPEAT_MODE_ONE) }
+        compose.onNodeWithText("Up next").assertDoesNotExist()
+        labelInRow(1, "Queue #2")
+        compose.runOnIdle { state.value = state.value.copy(track = null) }
+        compose.onNodeWithText("Now playing").assertDoesNotExist()
+        compose.onNodeWithText("Up next").assertDoesNotExist()
+    }
 
     @Test fun queuePagesBrowseIndependentlyAndFollowPlaybackOnlyAcrossPageBoundaries() {
         val tracks = List(500) { first.copy(name = "$it.mp3") }
