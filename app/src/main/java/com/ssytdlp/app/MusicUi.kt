@@ -173,8 +173,7 @@ fun MusicApp(model: MusicViewModel, requestNotifications: () -> Unit) {
         mutableStateOf(if (playback.connected) playback.queue.isNotEmpty()
             else account?.let { model.sessions.playback.playback(it) }?.queue?.isNotEmpty() == true)
     }
-    var settingsReturnScreen by rememberSaveable { mutableIntStateOf(0) }
-    var settingsReturnPlayer by rememberSaveable { mutableStateOf(false) }
+    var settingsReturnPlayer by rememberSaveable(account?.origin, account?.user?.id) { mutableStateOf(false) }
     var libraryBrowser by rememberSaveable(screen) { mutableStateOf(false) }
     val libraryUi = key(account?.origin, account?.user?.id) { rememberLibraryBrowsingState(model.library) }
     LaunchedEffect(account, playback.connected, playback.track) {
@@ -183,13 +182,16 @@ fun MusicApp(model: MusicViewModel, requestNotifications: () -> Unit) {
     LaunchedEffect(account?.user?.isShared, screen) {
         if (account?.user?.isShared == true && screen == 3) screen = 2
     }
+    val hasPlayer = account != null && (playback.track != null || playerExpanded && !playback.connected)
     val back: () -> Unit = {
-        if (playerExpanded) playerExpanded = false
+        if (playerExpanded && hasPlayer) playerExpanded = false
         else screen = when (screen) {
             3 -> 2
             2 -> {
-                playerExpanded = settingsReturnPlayer
-                settingsReturnScreen
+                playerExpanded = settingsReturnPlayer && account != null &&
+                    (playback.track != null || !playback.connected &&
+                        account?.let { model.sessions.playback.playback(it) }?.queue?.isNotEmpty() == true)
+                0
             }
             else -> 0
         }
@@ -207,8 +209,7 @@ fun MusicApp(model: MusicViewModel, requestNotifications: () -> Unit) {
         if (model.notice == message) model.message(null)
     }
     val openSettings: () -> Unit = {
-        if (screen < 2) settingsReturnScreen = screen
-        if (screen < 2 || playerExpanded) settingsReturnPlayer = playerExpanded
+        if (screen < 2 || playerExpanded && hasPlayer) settingsReturnPlayer = playerExpanded && hasPlayer
         playerExpanded = false
         screen = 2
     }
@@ -222,8 +223,7 @@ fun MusicApp(model: MusicViewModel, requestNotifications: () -> Unit) {
         SystemBarAppearance()
         Box(Modifier.fillMaxSize()) {
           key(account?.origin, account?.user?.id) {
-          PlayerScreenTransition(screen, playerExpanded,
-              account != null && (playback.track != null || playerExpanded && !playback.connected)) { visibleScreen, pageModifier, dock ->
+          PlayerScreenTransition(screen, playerExpanded, hasPlayer) { visibleScreen, pageModifier, dock ->
             SkinBackground(pageModifier.fillMaxSize()) {
             if (account != null && visibleScreen == 1) {
                 NowPlayingScreen(model, playback, onBack = back, onSettings = openSettings,
