@@ -40,7 +40,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -328,10 +327,9 @@ fun NowPlayingScreen(model: MusicViewModel, state: PlaybackState, onBack: () -> 
 private fun NowPlayingTopBar(track: Track?, refreshEnabled: Boolean, onRefresh: () -> Unit,
     onBack: () -> Unit, onSettings: () -> Unit, actions: @Composable () -> Unit) {
     val landscape = isLandscape()
-    Surface(color = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer) {
-        Row(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(
-            MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.surfaceContainerHigh)))
+    Surface(color = appBackgroundColor(),
+        contentColor = MaterialTheme.colorScheme.onSurface) {
+        Row(Modifier.fillMaxWidth()
             .testTag("now-playing-top-bar")
             .windowInsetsPadding(TopAppBarDefaults.windowInsets).heightIn(min = 64.dp).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
