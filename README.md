@@ -191,7 +191,7 @@ cannot fix a signing-key mismatch.
 ### Queue actions
 
 Now Playing has a tinted playback header. Its **Playback queue** uses a separate
-accent-colored header and rounded rows, with a stronger border and side stripe
+palette-tinted gradient header and rounded rows, with a stronger border and side stripe
 on the current song. Row labels identify **Now playing**, **Up next**, and queue
 positions without relying on color. **Up next** follows sequential playback
 (including repeat-all wraparound); it is not shown during shuffle or repeat-one.

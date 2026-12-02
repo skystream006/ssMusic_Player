@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -238,11 +239,13 @@ class MusicUiTest {
         val skin = mutableStateOf<AppSkin?>(null)
         val tracks = listOf(Track("job", "first.mp3"), Track("job", "second.mp3"))
         var accent = Color.Unspecified
-        var header = Color.Unspecified
+        var headerStart = Color.Unspecified
+        var headerEnd = Color.Unspecified
         compose.setContent {
             MusicTheme(preferences.value, waveAppearance = wave.value, skin = skin.value) {
                 accent = MaterialTheme.colorScheme.tertiary
-                header = MaterialTheme.colorScheme.tertiaryContainer
+                headerStart = lerp(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.colorScheme.primary, 0.12f)
+                headerEnd = lerp(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.colorScheme.tertiary, 0.24f)
                 SkinBackground(Modifier.fillMaxSize()) {
                     if (queue.value) QueueContent(
                         PlaybackState(connected = true, track = tracks[0], queue = tracks), LibraryState(),
@@ -257,9 +260,10 @@ class MusicUiTest {
             val image = content.drawToBitmap()
             try { image.getPixel(point.x.toInt(), point.y.toInt()) } finally { image.recycle() }
         }
-        val appearances = listOf(Preferences() to true,
-            Preferences(theme = "black", mode = "dark") to false,
-            Preferences(theme = "black", mode = "light") to false)
+        val appearances = listOf(Preferences() to true) +
+            listOf("midnight", "royal-purple", "gold", "green", "pink", "black").flatMap { theme ->
+                listOf("light", "dark").map { Preferences(theme = theme, mode = it) to false }
+            }
         appearances.forEach { (appearance, blueWave) ->
             listOf(null, AppSkin.OCEAN_MOONLIGHT).forEach { option ->
                 compose.runOnIdle {
@@ -273,8 +277,15 @@ class MusicUiTest {
                 val libraryColor = pixel(library.topLeft + Offset(2f, 2f))
                 compose.runOnIdle { queue.value = true }
                 val queueHeader = compose.onNodeWithTag("playback-queue-header").fetchSemanticsNode().boundsInRoot
-                assertEquals(header.toArgb(), pixel(queueHeader.topLeft + Offset(2f, 2f)))
-                assertNotEquals(libraryColor, header.toArgb())
+                val start = Color(pixel(queueHeader.topLeft + Offset(2f, 2f)))
+                val end = Color(pixel(queueHeader.topRight + Offset(-2f, 2f)))
+                assertNotEquals("Queue header must blend the active palette ($appearance, wave=$blueWave, skin=$option)", start, end)
+                listOf(headerStart to start, headerEnd to end).forEach { (expected, actual) ->
+                    assertEquals(expected.red, actual.red, 0.02f)
+                    assertEquals(expected.green, actual.green, 0.02f)
+                    assertEquals(expected.blue, actual.blue, 0.02f)
+                }
+                assertNotEquals(libraryColor, start.toArgb())
                 val active = compose.onNodeWithTag("queue-row-0").fetchSemanticsNode().boundsInRoot
                 val inactive = compose.onNodeWithTag("queue-row-1").fetchSemanticsNode().boundsInRoot
                 val railX = with(compose.density) { 9.5.dp.toPx() }
