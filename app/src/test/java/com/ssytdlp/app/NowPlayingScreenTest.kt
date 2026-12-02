@@ -332,15 +332,22 @@ class NowPlayingScreenTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun nowPlayingHeaderHasItsOwnColorTreatmentAcrossAppearancesAndTabs() {
+    fun libraryHasGradientAndPlayerHasFlatBackgroundAcrossAppearancesAndTabs() {
         val preferences = mutableStateOf(Preferences())
         val wave = mutableStateOf(true)
         val track = Track("preview", "song.mp3")
         var background = Color.Unspecified
         compose.setContent {
             MusicTheme(preferences.value, waveAppearance = wave.value) {
-                background = MaterialTheme.colorScheme.background
-                NowPlayingScreen(model, PlaybackState(track = track, queue = listOf(track))) { _, _ -> }
+                background = appBackgroundColor()
+                Column {
+                    Box(Modifier.testTag("library-top-bar")) {
+                        LibraryTopBar(LibraryState(), true, {}, {}, {}, {})
+                    }
+                    Box(Modifier.weight(1f)) {
+                        NowPlayingScreen(model, PlaybackState(track = track, queue = listOf(track))) { _, _ -> }
+                    }
+                }
             }
         }
         listOf(Preferences() to true,
@@ -353,14 +360,19 @@ class NowPlayingScreenTest {
             listOf("Player", "Lyrics", "Queue").forEach { tab ->
                 compose.onNodeWithText(tab).performClick()
                 val bounds = compose.onNodeWithTag("now-playing-top-bar").fetchSemanticsNode().boundsInRoot
+                val libraryBounds = compose.onNodeWithTag("library-top-bar").fetchSemanticsNode().boundsInRoot
                 compose.runOnIdle {
                     val content = compose.activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
                     val image = content.drawToBitmap()
                     try {
                         val start = image.getPixel((bounds.left + 2f).toInt(), (bounds.top + 2f).toInt())
                         val end = image.getPixel((bounds.right - 2f).toInt(), (bounds.top + 2f).toInt())
-                        assertTrue("Playback header must differ from the Library background", start != background.toArgb())
-                        assertTrue("Playback header must retain its gradient", start != end)
+                        assertEquals("Playback header must use the flat app background", background.toArgb(), start)
+                        assertEquals("Playback header must not have a gradient", start, end)
+                        val libraryStart = image.getPixel((libraryBounds.left + 2f).toInt(), (libraryBounds.top + 2f).toInt())
+                        val libraryEnd = image.getPixel((libraryBounds.right - 2f).toInt(), (libraryBounds.top + 2f).toInt())
+                        assertTrue("Library header must differ from the app background", libraryStart != background.toArgb())
+                        assertTrue("Library header must retain the gradient", libraryStart != libraryEnd)
                     } finally { image.recycle() }
                 }
                 compose.onNodeWithText("NOW PLAYING").assertIsDisplayed()

@@ -96,7 +96,11 @@ fun LibraryTopBar(state: LibraryState, refreshEnabled: Boolean,
     }
     Column {
         TopAppBar(windowInsets = windowInsets,
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = appBackgroundColor()),
+            modifier = Modifier.background(Brush.horizontalGradient(listOf(
+                MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.surfaceContainerHigh))),
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent,
+                titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                actionIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer),
             title = {
                 Row(Modifier.heightIn(min = 48.dp).clickable(enabled = showBrowser, role = Role.Button, onClick = onBrowse),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {

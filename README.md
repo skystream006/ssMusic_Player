@@ -11,6 +11,8 @@ the server doesn't supply one, the playlist keeps its music-list icon.
 
 Settings returns to the player when it is still available; otherwise, both the
 toolbar and system Back buttons return to the Library, including after signing in again.
+The Library top bar uses the themed gradient, while the player top bar uses the
+flat app background.
 
 ## Android Auto
 
