@@ -23,8 +23,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.ssytdlp.app.core.*
 import java.security.Provider
 import java.security.Security
-import java.util.Collections
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -60,7 +60,7 @@ class PlaylistEditingTest {
     private val models = ViewModelStore()
     private lateinit var application: MusicApplication
     private lateinit var model: MusicViewModel
-    private val requests = Collections.synchronizedList(mutableListOf<Request>())
+    private val requests = CopyOnWriteArrayList<Request>()
     private val owner = User("owner")
     private val entry = LibraryEntry("playlist /?#", "playlist", "Playlist")
     private val job = Job("job /?#", playlistTitle = "Playlist", status = "completed",
@@ -95,6 +95,19 @@ class PlaylistEditingTest {
     @After fun cleanup() {
         compose.runOnUiThread { models.clear() }
         Security.removeProvider(provider.name)
+    }
+
+    @Test fun requestIterationUsesASnapshotWhileAnotherThreadRecordsARequest() {
+        val first = Request.Builder().url("https://music.example/first").build()
+        val second = Request.Builder().url("https://music.example/second").build()
+        requests.add(first)
+        val iterator = requests.iterator()
+        val writer = Thread { requests.add(second) }
+        writer.start()
+        writer.join()
+
+        assertEquals(listOf(first), iterator.asSequence().toList())
+        assertEquals(listOf(first, second), requests.toList())
     }
 
     @Config(qualifiers = "w320dp-h800dp")
@@ -470,7 +483,7 @@ class PlaylistEditingTest {
         compose.onNodeWithText(destination.playlistTitle).performClick()
         waitFor { model.pendingSongs.isEmpty() }
         compose.onNode(isDialog()).assertDoesNotExist()
-        val post = synchronized(requests) { requests.single { it.method == "POST" } }
+        val post = requests.single { it.method == "POST" }
         assertEquals(path, post.url.encodedPath)
         assertEquals(buildJsonObject {
             put("action", "link")
