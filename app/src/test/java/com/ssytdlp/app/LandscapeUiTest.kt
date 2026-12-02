@@ -160,6 +160,42 @@ class LandscapeUiTest {
         compose.onNodeWithTag("now-playing-pane").assertDoesNotExist()
     }
 
+    @Test fun settingsBackFallsBackToLibraryWhenPlayerTargetDisappears() {
+        prepareStartup(initialPlayback = playback)
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { MusicApp(model) {} }
+        compose.onNodeWithContentDescription("Settings").performClick()
+        compose.runOnIdle { playbackState().value = PlaybackState(connected = true) }
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("TRACKS").assertIsDisplayed()
+        compose.runOnIdle { playbackState().value = playback }
+        compose.onNodeWithText("TRACKS").assertIsDisplayed()
+        compose.onNodeWithTag("now-playing-pane").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-port")
+    fun settingsSystemBackFallsBackToLibraryAfterSigningInAgain() {
+        prepareStartup(initialPlayback = playback)
+        compose.setContent { MusicApp(model) {} }
+        compose.onNodeWithContentDescription("Settings").performClick()
+        val accounts = ReflectionHelpers.getField<MutableStateFlow<Account?>>(model.sessions, "mutableAccount")
+        val account = accounts.value!!
+        compose.runOnIdle {
+            accounts.value = null
+            playbackState().value = PlaybackState(connected = true)
+        }
+        compose.onNodeWithText("Sign in with passkey").assertIsDisplayed()
+        compose.runOnIdle { accounts.value = account.copy(session = account.session.copy(token = "new-session")) }
+        compose.onNodeWithText("Settings").assertIsDisplayed()
+        pressBackWithoutLeavingApp()
+        compose.onNodeWithText("TRACKS").assertIsDisplayed()
+        compose.runOnIdle { playbackState().value = playback }
+        compose.onNodeWithText("TRACKS").assertIsDisplayed()
+        compose.onNodeWithTag("now-playing-pane").assertDoesNotExist()
+    }
+
     @Test
     @Config(qualifiers = "w360dp-h800dp-port")
     fun systemBackKeepsSetupAndSignInOpen() {

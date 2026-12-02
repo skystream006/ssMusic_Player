@@ -9,6 +9,9 @@ The phone's library browser shows the server's playlist covers: collages of up t
 four visible tracks. Folders keep their folder icon. If a cover is missing or
 the server doesn't supply one, the playlist keeps its music-list icon.
 
+Settings returns to the player when it is still available; otherwise, both the
+toolbar and system Back buttons return to the Library, including after signing in again.
+
 ## Android Auto
 
 While parked, configure the server and sign in on the phone. Connect the phone
