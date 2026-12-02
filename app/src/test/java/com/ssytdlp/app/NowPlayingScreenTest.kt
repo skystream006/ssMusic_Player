@@ -412,7 +412,7 @@ class NowPlayingScreenTest {
         compose.onNodeWithText("Player").performClick()
         compose.onNodeWithContentDescription("Audio visualizer").assertIsNotSelected()
         compose.onNodeWithContentDescription("Album art").assertIsSelected()
-        compose.onNodeWithContentDescription("Song video").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Song video").assertDoesNotExist()
         compose.onNodeWithContentDescription("Album artwork unavailable").assertIsDisplayed()
         compose.onNodeWithContentDescription("Visualizer style").assertDoesNotExist()
         compose.onNodeWithContentDescription("Audio visualizer").performClick().assertIsSelected()
@@ -552,7 +552,7 @@ class NowPlayingScreenTest {
         compose.onNodeWithTag("linked-song-video").assertIsDisplayed()
         compose.onNodeWithText("0:42").assertIsDisplayed()
         compose.runOnIdle { state.value = state.value.copy(track = Track("source", "next.mp3")) }
-        compose.onNodeWithContentDescription("Song video").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Song video").assertDoesNotExist()
         compose.onNodeWithContentDescription("Album art").assertIsSelected()
         compose.onNodeWithTag("linked-song-video").assertDoesNotExist()
         compose.onNodeWithContentDescription("Album artwork unavailable").assertIsDisplayed()
@@ -563,13 +563,19 @@ class NowPlayingScreenTest {
         }
     }
 
-    @Test fun playerHidesUnavailableVideoHelpButKeepsDownloadProgress() {
+    @Test fun playerHidesVideoButtonWithoutALinkButKeepsLinkedVideoDownloadProgress() {
         val source = "https://www.youtube.com/watch?v=abcdefghijk"
-        val video = mutableStateOf(SongVideo(source, null))
-        val track = Track("source", "song.mp3", videoUrl = source)
+        val video = mutableStateOf(SongVideo(null, null))
+        val track = Track("source", "song.mp3")
         compose.setContent {
             MusicTheme { PlayerArtwork(PlaybackState(track = track), null, songVideo = video.value) }
         }
+        compose.onNodeWithContentDescription("Song video").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Album art").assertIsSelected()
+        compose.onNodeWithContentDescription("Audio visualizer").assertIsEnabled()
+        compose.runOnIdle { video.value = SongVideo("  ", null) }
+        compose.onNodeWithContentDescription("Song video").assertDoesNotExist()
+        compose.runOnIdle { video.value = SongVideo(source, null) }
         compose.onNodeWithContentDescription("Song video").assertIsNotEnabled()
         compose.onNodeWithText("Video becomes available after the song's owner downloads it.").assertDoesNotExist()
         compose.runOnIdle { video.value = SongVideo(source, LinkedVideo(source, "queued")) }
@@ -580,6 +586,10 @@ class NowPlayingScreenTest {
         compose.runOnIdle { video.value = SongVideo(source, LinkedVideo(source, "failed")) }
         compose.onNodeWithText("Downloading song video...").assertDoesNotExist()
         compose.onNodeWithText("Video becomes available after the song's owner downloads it.").assertDoesNotExist()
+        compose.runOnIdle { video.value = SongVideo(null, LinkedVideo(source, "completed", streamUrl = "/video")) }
+        compose.onNodeWithContentDescription("Song video").assertIsEnabled()
+        compose.runOnIdle { video.value = SongVideo(null, null) }
+        compose.onNodeWithContentDescription("Song video").assertDoesNotExist()
     }
 
     @Test fun retrieveSongVideoIsOwnerOnlyInLibraryQueuePlayerAndDockMenus() {

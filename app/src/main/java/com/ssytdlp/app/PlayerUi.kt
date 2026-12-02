@@ -563,14 +563,17 @@ internal fun PlayerArtwork(state: PlaybackState, metadata: SongMetadata?, modifi
     val landscape = isLandscape()
     val visibleDisplay = if (display == PlayerDisplay.VIDEO && !songVideo.available) PlayerDisplay.ALBUM_ART else display
     val watchingVideo = track?.mediaType == "video" || visibleDisplay == PlayerDisplay.VIDEO
+    val displayOptions = PlayerDisplay.entries.filter {
+        it != PlayerDisplay.VIDEO || !songVideo.videoUrl.isNullOrBlank() || songVideo.linkedVideo != null
+    }
     val options: @Composable () -> Unit = {
         if (track != null && track.mediaType != "video") {
             SingleChoiceSegmentedButtonRow(Modifier.widthIn(max = 380.dp).fillMaxWidth().padding(bottom = if (landscape) 0.dp else 8.dp)
                 .semantics { contentDescription = "Player display" }) {
-                PlayerDisplay.entries.forEachIndexed { index, option ->
+                displayOptions.forEachIndexed { index, option ->
                     SegmentedButton(selected = visibleDisplay == option, onClick = { onDisplay(option) },
                         enabled = option != PlayerDisplay.VIDEO || songVideo.available,
-                        shape = SegmentedButtonDefaults.itemShape(index, PlayerDisplay.entries.size),
+                        shape = SegmentedButtonDefaults.itemShape(index, displayOptions.size),
                         modifier = Modifier.semantics { contentDescription = option.label }, icon = {}) {
                         Text(when (option) {
                             PlayerDisplay.ALBUM_ART -> "Album art"
