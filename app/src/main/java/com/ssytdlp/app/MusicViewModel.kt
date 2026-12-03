@@ -354,7 +354,7 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
                     if (currentMetadataOwner != load.owner) return@collectLatest
                     metadataCache.setOwner(load.owner)
                     val selection = load.owner?.let { owner ->
-                        load.track?.takeIf { it.mediaType != "video" }?.let { MetadataSelection(owner, MetadataIdentity(it)) }
+                        load.track?.takeIf { it.mediaType == "audio" }?.let { MetadataSelection(owner, MetadataIdentity(it)) }
                     }
                     if (metadataSelection != selection) {
                         metadataSelection = selection
@@ -398,7 +398,7 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
                         ?: if (state.index + 1 < state.queue.size) state.index + 1
                         else if (state.repeat == Player.REPEAT_MODE_ALL) 0 else -1
                     val next = state.queue.getOrNull(nextIndex)
-                    if (next == null || next.mediaType == "video" || MetadataIdentity(next) == ready.identity ||
+                    if (next == null || next.mediaType != "audio" || MetadataIdentity(next) == ready.identity ||
                         isMetadataUpdating(owner, next.key) || state.queue.getOrNull(state.index)?.key != current.key) null
                     else MetadataPrefetch(ready, MetadataSelection(owner, MetadataIdentity(next)), next, state.queue,
                         state.index, state.repeat, generation)
@@ -435,7 +435,7 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
 
     private fun isCurrentMetadata(selection: MetadataSelection): Boolean =
         currentMetadataOwner == selection.owner &&
-            playback.state.value.track?.takeIf { it.mediaType != "video" }?.let(::MetadataIdentity) == selection.identity
+            playback.state.value.track?.takeIf { it.mediaType == "audio" }?.let(::MetadataIdentity) == selection.identity
 
     private fun canPrefetch(request: MetadataPrefetch): Boolean {
         val state = playback.state.value

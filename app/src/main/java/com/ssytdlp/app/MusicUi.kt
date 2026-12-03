@@ -570,8 +570,13 @@ private fun LibraryBrowserPane(model: MusicViewModel, modifier: Modifier = Modif
                 else if (playlist?.isPrivate == true) " · Private" else "") },
             leadingContent = {
               Row(verticalAlignment = Alignment.CenterVertically) {
-                if (folder) Icon(if (expanded) Icons.Rounded.ExpandMore else Icons.AutoMirrored.Rounded.KeyboardArrowRight, null,
-                    Modifier.size(20.dp))
+                if (folder) ToolButton(
+                    if (expanded) Icons.Rounded.ExpandMore else Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    "${if (expanded) "Collapse" else "Expand"} ${entry.name}") {
+                    if (entry.locked) model.openFolderAccess(entry, unlock = true,
+                        onUnlocked = { browsing.expandedFolders = browsing.expandedFolders + entry.id })
+                    else browsing.toggleFolder(entry.id)
+                }
                 Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
                     if (entry.type == "folder") Icon(if (entry.locked) Icons.Rounded.Lock else Icons.Rounded.Folder, null)
                     else {
@@ -593,8 +598,8 @@ private fun LibraryBrowserPane(model: MusicViewModel, modifier: Modifier = Modif
                 if (folder) stateDescription = if (expanded) "Expanded" else "Collapsed"
             }.clickable {
                 if (entry.locked) model.openFolderAccess(entry, unlock = true,
-                    onUnlocked = { browsing.expandedFolders = browsing.expandedFolders + entry.id })
-                else if (folder) browsing.toggleFolder(entry.id) else { model.selectLibrary(entry.id); onSelect() }
+                    onUnlocked = { model.selectLibrary(entry.id); onSelect() })
+                else { model.selectLibrary(entry.id); onSelect() }
             })
         }
     }
@@ -733,7 +738,7 @@ fun TrackRow(track: Track, active: Boolean = false, enabled: Boolean = true, tra
             }
             val actions: @Composable () -> Unit = {
                 TranscriptionStatus(transcription, iconOnly = true)
-                if (track.mediaType != "video") Row(Modifier.clickable(role = Role.Button, onClickLabel = "Rate song", onClick = onRatingClick)
+                if (track.mediaType == "audio") Row(Modifier.clickable(role = Role.Button, onClickLabel = "Rate song", onClick = onRatingClick)
                     .sizeIn(minWidth = 48.dp, minHeight = 48.dp).padding(horizontal = 4.dp).clearAndSetSemantics {
                     contentDescription = "Rating: ${track.rating} out of 5"
                 }, verticalAlignment = Alignment.CenterVertically,

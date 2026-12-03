@@ -277,7 +277,7 @@ fun NowPlayingScreen(model: MusicViewModel, state: PlaybackState, onBack: () -> 
                         }
                         val rating: @Composable () -> Unit = {
                             val track = state.track
-                            if (track.mediaType != "video") {
+                            if (track.mediaType == "audio") {
                                 val canRate = model.canRate(track, metadata, account?.user)
                                 PlayerRating(model.library.rating(track), enabled = canRate && !model.songBusy(track)) {
                                     model.saveRating(track, it)
@@ -571,7 +571,7 @@ internal fun PlayerArtwork(state: PlaybackState, metadata: SongMetadata?, modifi
         it != PlayerDisplay.VIDEO || !songVideo.videoUrl.isNullOrBlank() || songVideo.linkedVideo != null
     }
     val options: @Composable () -> Unit = {
-        if (track != null && track.mediaType != "video") {
+        if (track != null && track.mediaType == "audio") {
             SingleChoiceSegmentedButtonRow(Modifier.widthIn(max = 380.dp).fillMaxWidth().padding(bottom = if (landscape) 0.dp else 8.dp)
                 .semantics { contentDescription = "Player display" }) {
                 displayOptions.forEachIndexed { index, option ->
@@ -617,7 +617,9 @@ internal fun PlayerArtwork(state: PlaybackState, metadata: SongMetadata?, modifi
         }
     }
     val visual: @Composable (Modifier) -> Unit = { visualModifier ->
-        if (track?.mediaType == "video") key(track.key) {
+        if (track?.mediaType == "image") {
+            PhotoPlayer(state, api, account, audioCache, controller, visualModifier)
+        } else if (track?.mediaType == "video") key(track.key) {
             VideoPlayerSurface(controller, state, visualModifier)
         }
         else {
@@ -765,7 +767,7 @@ fun Lyrics(model: MusicViewModel, state: PlaybackState, modifier: Modifier, pref
     var expanded by rememberSaveable { mutableStateOf(false) }
     Box(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
         LyricsContent(metadata, state.position, track?.key, model.playback::seek, Modifier.fillMaxSize(),
-            model.metadataError, track?.mediaType == "video", preferUslt, model.lyricsTextScale, model::zoomLyrics,
+            model.metadataError, track?.mediaType != "audio", preferUslt, model.lyricsTextScale, model::zoomLyrics,
             endPadding = 56.dp, compact = isLandscape())
         Box(Modifier.align(Alignment.TopEnd)) {
             ToolButton(Icons.Rounded.Fullscreen, "Expand lyrics to full screen",
@@ -798,7 +800,7 @@ fun Lyrics(model: MusicViewModel, state: PlaybackState, modifier: Modifier, pref
                     ToolButton(Icons.Rounded.FullscreenExit, "Exit full screen lyrics") { expanded = false }
                 }
                 LyricsContent(metadata, state.position, track?.key, model.playback::seek, Modifier.weight(1f),
-                    model.metadataError, track?.mediaType == "video", preferUslt, model.lyricsTextScale, model::zoomLyrics)
+                    model.metadataError, track?.mediaType != "audio", preferUslt, model.lyricsTextScale, model::zoomLyrics)
             }
         }
     }

@@ -1,6 +1,7 @@
 package com.ssytdlp.app
 
 import android.app.Application
+import android.graphics.Bitmap
 import android.view.TextureView
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
@@ -10,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.assertIsDisplayed
@@ -84,6 +86,60 @@ class SongVideoPlayerTest {
     }
 
     private fun lease() = cache.acquire(account, api.playbackCalls(account)).also { leases.add(it) }
+
+    @Test fun photosUseThePlayerSurfaceWithoutAudioDisplayOptionsAndCanExpandAndZoom() {
+        val photo = track.copy(name = "holiday.jpg", title = "Holiday", mediaType = "image")
+        val state = PlaybackState(track = photo, queue = listOf(photo))
+        compose.setContent {
+            MaterialTheme {
+                PlayerArtwork(state, null, Modifier.size(300.dp), display = PlayerDisplay.AUDIO_VISUALIZER)
+            }
+        }
+        compose.onNodeWithContentDescription("Photo for Holiday").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Audio visualizer").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Expand photo to full screen").performClick()
+        compose.onNodeWithContentDescription("Zoom in photo").performClick()
+        compose.onNodeWithTag("fullscreen-video").assert(
+            androidx.compose.ui.test.SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Zoom 125%"))
+        compose.onNodeWithContentDescription("Reset photo zoom").performClick()
+        compose.onNodeWithContentDescription("Exit full screen photo").performClick()
+        compose.onNodeWithContentDescription("Expand photo to full screen").assertIsDisplayed()
+    }
+
+    @Test fun photosLoadIntoThePhoneUiWithoutAnExoPlayerImageOutputAndClearOnTrackChanges() {
+        val bitmap = Bitmap.createBitmap(32, 16, Bitmap.Config.ARGB_8888)
+        val bytes = try {
+            ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        } finally { bitmap.recycle() }
+        val api = ServerApi({ account }, {}, OkHttpClient.Builder().addInterceptor { chain ->
+            val found = chain.request().url.encodedPath.endsWith("holiday.png")
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(if (found) 200 else 404).message("Photo")
+                .body((if (found) bytes else ByteArray(0)).toResponseBody()).build()
+        }.build())
+        val track = mutableStateOf(track.copy(name = "holiday.png", title = "Holiday",
+            mediaType = "image", streamUrl = "/api/stream/holiday.png"))
+        compose.setContent {
+            MaterialTheme {
+                PlayerArtwork(PlaybackState(track = track.value), null, Modifier.size(300.dp),
+                    api = api, account = account, audioCache = cache)
+            }
+        }
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(androidx.compose.ui.test.hasTestTag("player-photo")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("player-photo").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Expand photo to full screen").performClick()
+        compose.onNodeWithTag("player-photo").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Exit full screen photo").performClick()
+        compose.runOnIdle {
+            track.value = track.value.copy(name = "missing.png", streamUrl = "/api/stream/missing.png")
+        }
+        compose.onNodeWithTag("player-photo").assertDoesNotExist()
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(androidx.compose.ui.test.hasText("Retry photo")).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
 
     @Test fun videoIsMutedAndTracksPauseBufferingSpeedAndSeeksWithinTheDriftThreshold() {
         compose.runOnUiThread {

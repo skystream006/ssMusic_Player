@@ -2,6 +2,7 @@ package com.ssytdlp.app
 
 import android.content.Context
 import android.view.LayoutInflater
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
@@ -33,8 +34,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -220,13 +224,25 @@ internal fun SongVideoPlayer(state: PlaybackState, api: ServerApi?, account: Acc
 @Composable
 internal fun VideoPlayerSurface(player: Player?, state: PlaybackState, modifier: Modifier = Modifier,
     controls: Player? = player,
+    image: ImageBitmap? = null,
     overlay: @Composable BoxScope.() -> Unit = {}) {
     val title = state.track?.displayTitle.orEmpty()
+    val media = if (state.track?.mediaType == "image") "photo" else "video"
+    val description = if (media == "photo") "Photo for $title" else "Video for $title"
     var fullscreen by rememberSaveable { mutableStateOf(false) }
     var zoom by remember(fullscreen) { mutableStateOf(VideoZoomState()) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     val content: @Composable BoxScope.(Boolean) -> Unit = { expanded ->
-        AndroidView(factory = {
+        if (media == "photo") {
+            image?.let {
+                Image(it, null, Modifier.matchParentSize().testTag("player-photo").graphicsLayer {
+                    scaleX = if (expanded) zoom.scale else 1f
+                    scaleY = if (expanded) zoom.scale else 1f
+                    translationX = if (expanded) zoom.offset.x else 0f
+                    translationY = if (expanded) zoom.offset.y else 0f
+                }, contentScale = ContentScale.Fit)
+            }
+        } else AndroidView(factory = {
             if (expanded) LayoutInflater.from(it).inflate(R.layout.fullscreen_video_player, null) as PlayerView
             else PlayerView(it).apply { useController = false }
         }, update = {
@@ -270,14 +286,14 @@ internal fun VideoPlayerSurface(player: Player?, state: PlaybackState, modifier:
                         Offset(viewportSize.width / 2f, viewportSize.height / 2f), viewportSize)
                 }
                 IconButton(onClick = { zoomBy(0.8f) }, enabled = zoom.scale > 1f) {
-                    Icon(Icons.Rounded.ZoomOut, "Zoom out video", tint = Color.White)
+                    Icon(Icons.Rounded.ZoomOut, "Zoom out $media", tint = Color.White)
                 }
                 TextButton(onClick = { zoom = VideoZoomState() },
-                    modifier = Modifier.semantics { contentDescription = "Reset video zoom" }) {
+                    modifier = Modifier.semantics { contentDescription = "Reset $media zoom" }) {
                     Text("${(zoom.scale * 100).roundToInt()}%", color = Color.White)
                 }
                 IconButton(onClick = { zoomBy(1.25f) }, enabled = zoom.scale < 5f) {
-                    Icon(Icons.Rounded.ZoomIn, "Zoom in video", tint = Color.White)
+                    Icon(Icons.Rounded.ZoomIn, "Zoom in $media", tint = Color.White)
                 }
             }
         }
@@ -285,10 +301,10 @@ internal fun VideoPlayerSurface(player: Player?, state: PlaybackState, modifier:
             modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(8.dp)
                 .background(Color.Black.copy(alpha = 0.65f), CircleShape)) {
             Icon(if (expanded) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                if (expanded) "Exit full screen video" else "Expand video to full screen", tint = Color.White)
+                if (expanded) "Exit full screen $media" else "Expand $media to full screen", tint = Color.White)
         }
     }
-    Box(modifier.background(Color.Black).semantics { contentDescription = "Video for $title" },
+    Box(modifier.background(Color.Black).semantics { contentDescription = description },
         contentAlignment = Alignment.Center) {
         if (!fullscreen) content(false)
     }
@@ -306,7 +322,7 @@ internal fun VideoPlayerSurface(player: Player?, state: PlaybackState, modifier:
                 viewportSize = it
                 zoom = zoom.transform(1f, Offset.Zero, Offset.Zero, it)
             }.semantics {
-                contentDescription = "Video for $title"
+                contentDescription = description
                 stateDescription = "Zoom ${(zoom.scale * 100).roundToInt()}%"
             }, contentAlignment = Alignment.Center) {
             content(true)

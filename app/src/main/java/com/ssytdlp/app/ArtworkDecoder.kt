@@ -5,8 +5,8 @@ import android.graphics.BitmapFactory
 import java.nio.ByteBuffer
 import org.aomedia.avif.android.AvifDecoder
 
-internal fun decodeArtworkBitmap(bytes: ByteArray, thumbnail: Boolean = false, targetPixels: Int = 1024): Bitmap? {
-    val maxBytes = if (thumbnail) 64 * 1024 else 2 * 1024 * 1024
+internal fun decodeArtworkBitmap(bytes: ByteArray, thumbnail: Boolean = false, targetPixels: Int = 1024,
+    maxBytes: Int = if (thumbnail) 64 * 1024 else 2 * 1024 * 1024): Bitmap? {
     if (bytes.isEmpty() || bytes.size > maxBytes) return null
     val dimensions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, dimensions)
