@@ -104,6 +104,21 @@ class CarMediaSessionTest {
         assertEquals(0, loads)
     }
 
+    @Test fun `private car playlist marks public songs as private playback`() = kotlinx.coroutines.runBlocking {
+        val catalog = CarMediaCatalog(CarArtwork(owner, R.mipmap.ic_launcher),
+            { library.copy(playlists = library.playlists.map { it.copy(isPrivate = true) }) },
+            { _, _ -> listOf(song) })
+        val row = catalog.children("auto:tracks:$entry").single()
+        val queue = catalog.select(row).queue(api, 0)
+        val track = queue.mediaItems.single().asTrack()!!
+        assertFalse(track.isPrivate)
+        assertTrue(track.privatePlayback)
+        val store = PlaybackStore(ApplicationProvider.getApplicationContext()).apply { setAccount(owner) }
+        store.savePlayback(owner, SavedPlayback(listOf(song)))
+        store.savePlayback(owner, SavedPlayback(listOf(track)))
+        assertNull(store.playback(owner))
+    }
+
     @Test fun `browse and cold play a duplicate on the last page in its authenticated playlist queue`() {
         val root = callback.onGetLibraryRoot(session, car, null).get().value!!
         val library = children(root).single()

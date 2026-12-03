@@ -111,8 +111,9 @@ internal class CarMediaCatalog(
             }
             source.startsWith(TRACKS) -> {
                 val id = source.removePrefix(TRACKS)
-                require(!loadLibrary().entry(id).locked) { "When parked, unlock this folder on your phone." }
-                loadTracks(id, "")
+                val library = loadLibrary()
+                require(!library.entry(id).locked) { "When parked, unlock this folder on your phone." }
+                loadTracks(id, "").map { it.withPlaybackPrivacy(library, id) }
             }
             else -> throw IllegalArgumentException("Unknown song collection.")
         }

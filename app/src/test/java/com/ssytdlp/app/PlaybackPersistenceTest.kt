@@ -9,6 +9,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.test.core.app.ApplicationProvider
 import com.ssytdlp.app.core.Account
+import com.ssytdlp.app.core.Library
+import com.ssytdlp.app.core.LibraryEntry
+import com.ssytdlp.app.core.LibraryPlaylist
 import com.ssytdlp.app.core.Session
 import com.ssytdlp.app.core.Track
 import com.ssytdlp.app.core.TrackPage
@@ -430,6 +433,71 @@ class PlaybackPersistenceTest {
         assertEquals(second, player.currentMediaItem!!.asTrack())
         assertEquals(55_555L, player.currentPosition)
         assertTrue(player.playWhenReady)
+    }
+
+    @Test fun `private playlist playback clears checkpoints and shutdown without changing live media`() {
+        store.savePlayback(account, SavedPlayback(listOf(first), position = 10_000))
+        attach()
+        val library = Library(entries = listOf(LibraryEntry("mix", "playlist", isPrivate = true)),
+            playlists = listOf(LibraryPlaylist("mix", isPrivate = true)))
+        val privateTrack = second.withPlaybackPrivacy(library, "mix")
+        player.setMediaItems(listOf(first, privateTrack).map { it.toMediaItem(api) }, 1, 55_555)
+        player.playWhenReady = true
+        flushEvents()
+        persistence!!.save()
+        persistence!!.close()
+        persistence = null
+
+        assertNull(PlaybackStore(context).apply { setAccount(account) }.playback(account))
+        assertEquals(privateTrack, player.currentMediaItem!!.asTrack())
+        assertEquals(55_555L, player.currentPosition)
+        assertTrue(player.playWhenReady)
+
+        player.release()
+        player = ExoPlayer.Builder(context).build()
+        attach()
+        assertEquals(0, player.mediaItemCount)
+        assertFalse(player.playWhenReady)
+    }
+
+    @Test fun `private queued occurrence keeps its provenance across public restoration and clears when selected`() {
+        val library = Library(playlists = listOf(LibraryPlaylist("mix", isPrivate = true)))
+        val privateTrack = first.withPlaybackPrivacy(library, "mix")
+        attach()
+        player.setMediaItems(listOf(first, privateTrack).map { it.toMediaItem(api) }, 0, 12_345)
+        flushEvents()
+        persistence!!.close()
+        persistence = null
+        player.release()
+        player = ExoPlayer.Builder(context).build()
+        attach()
+        assertEquals(first, player.currentMediaItem!!.asTrack())
+        assertEquals(12_345L, player.currentPosition)
+
+        player.seekTo(1, 42_000)
+        flushEvents()
+        assertNull(store.playback(account))
+
+        player.seekTo(0, 20_000)
+        flushEvents()
+        assertEquals(20_000L, store.playback(account)!!.position)
+        assertEquals(0, store.playback(account)!!.index)
+    }
+
+    @Test fun `private playlist provenance survives instrumental selection and file replacement`() {
+        val instrumental = first.copy(name = "[NoVocals]/first.mp3")
+        val library = Library(playlists = listOf(LibraryPlaylist("mix", isPrivate = true)))
+        val privateTrack = first.copy(noVocalsVersion = instrumental).withPlaybackPrivacy(library, "mix")
+        assertFalse(privateTrack.isPrivate)
+        assertTrue(privateTrack.noVocalsVersion!!.privatePlayback)
+        attach()
+        player.setMediaItem(privateTrack.toMediaItem(api))
+        player.replaceSongFile(first.copy(streamUrl = "/api/stream/first.mp3?v=2",
+            noVocalsVersion = instrumental), api)
+        flushEvents()
+        assertTrue(player.currentMediaItem!!.asTrack()!!.privatePlayback)
+        assertTrue(player.currentMediaItem!!.asTrack()!!.noVocalsVersion!!.privatePlayback)
+        assertNull(store.playback(account))
     }
 
     @Test fun `unplayable and foreign resources are skipped while retaining the selected item position`() {

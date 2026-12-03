@@ -5,9 +5,12 @@ import android.content.Context
 import androidx.media3.common.Player
 import androidx.test.core.app.ApplicationProvider
 import com.ssytdlp.app.core.Account
+import com.ssytdlp.app.core.ApiJson
+import com.ssytdlp.app.core.Job
 import com.ssytdlp.app.core.Session
 import com.ssytdlp.app.core.Track
 import com.ssytdlp.app.core.User
+import kotlinx.serialization.encodeToString
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -110,5 +113,37 @@ class PlaybackStoreTest {
         store.savePlayback(account, snapshot)
         store.savePlayback(account, SavedPlayback(), synchronous = true)
         assertEquals(SavedPlayback(), PlaybackStore(context).playback(account))
+    }
+
+    @Test fun `private current media clears previous playback without forgetting library selection`() {
+        store.saveSelectedLibrary(account, "playlist")
+        for (privateTrack in listOf(track.copy(isPrivate = true),
+            track.copy(sourceJob = Job("job", isPrivate = true)))) {
+            store.savePlayback(account, snapshot)
+            store.savePlayback(account, SavedPlayback(listOf(track, privateTrack), index = 1))
+
+            val reopened = PlaybackStore(context).apply { setAccount(account) }
+            assertNull(reopened.playback(account))
+            assertEquals("playlist", reopened.selectedLibrary(account))
+            assertFalse(context.getSharedPreferences("playback", Context.MODE_PRIVATE).contains("snapshot"))
+        }
+    }
+
+    @Test fun `legacy private current media is discarded on read`() {
+        context.getSharedPreferences("playback", Context.MODE_PRIVATE).edit()
+            .putString("snapshot", ApiJson.encodeToString(
+                SavedPlayback(listOf(track.copy(sourceJob = Job("job", isPrivate = true))))))
+            .commit()
+
+        assertNull(store.playback(account))
+        assertFalse(context.getSharedPreferences("playback", Context.MODE_PRIVATE).contains("snapshot"))
+    }
+
+    @Test fun `late private save from another owner cannot clear current playback`() {
+        val other = account.copy(user = User(id = "other"))
+        store.setAccount(other)
+        store.savePlayback(other, snapshot)
+        store.savePlayback(account, SavedPlayback(listOf(track.copy(isPrivate = true))))
+        assertEquals(snapshot, store.playback(other))
     }
 }
