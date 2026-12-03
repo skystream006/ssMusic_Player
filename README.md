@@ -9,6 +9,11 @@ The phone's library browser shows the server's playlist covers: collages of up t
 four visible tracks. Folders keep their folder icon. If a cover is missing or
 the server doesn't supply one, the playlist keeps its music-list icon.
 
+Select a folder's name to list available media in that folder and its subfolders.
+Use the separate arrow to expand or collapse its playlists without changing the
+selection. Folder results follow the server's privacy visibility rules; PIN-locked
+folders require unlocking before their media can be listed.
+
 Settings returns to the player when it is still available; otherwise, both the
 toolbar and system Back buttons return to the Library, including after signing in again.
 The Library top bar uses the themed gradient, while the player top bar uses the
@@ -41,6 +46,17 @@ The song title appears only in the top info bar; artist and album details remain
 Songs without a video link hide the Video display button. Linked videos that are
 not yet available keep the button disabled without extra help text; queued and
 active downloads still show their status.
+
+Playlists can mix songs, videos, and photos. JPG/JPEG, PNG, GIF, WebP, AVIF, and
+BMP photos appear in the player with fullscreen viewing and pinch/button zoom.
+Each photo displays for 10 seconds while playing; pause to keep it on screen or
+use Previous/Next to browse. Animated images display their first frame.
+Photos are downsampled to limit memory use; encoded files above 32 MiB cannot be viewed.
+
+MP4, M4V, WebM, MOV, OGV, MKV, AVI, MPG, and MPEG videos use the server's
+compatible H.264/AAC adaptive stream. First playback may wait for server-side
+preparation; video caching and FFmpeg must be enabled on ssMusic_Server.
+If caching is disabled, only Android-compatible original videos can play.
 
 The phone needs access to the server to browse or search; the existing audio
 cache still applies to playback. If your session expires, sign in again on the

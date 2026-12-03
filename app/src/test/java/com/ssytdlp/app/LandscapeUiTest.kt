@@ -251,6 +251,9 @@ class LandscapeUiTest {
         compose.onNodeWithText("All Music").assertIsSelected()
         compose.onNodeWithText("Evening playlist").assertDoesNotExist()
         compose.onNodeWithText("Favorites").performClick()
+        compose.runOnIdle { assertEquals("folder", model.library.selectedId) }
+        compose.onNodeWithText("Favorites").assertIsSelected()
+        compose.onNodeWithContentDescription("Collapse Favorites").assertIsDisplayed()
         compose.onNodeWithText("Evening playlist").performClick()
         compose.runOnIdle { assertEquals("playlist", model.library.selectedId) }
         compose.onNodeWithText("Evening playlist").assertIsSelected()
@@ -296,19 +299,19 @@ class LandscapeUiTest {
             SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
         compose.onNodeWithText("Other").assert(
             SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
-        compose.onNodeWithText("Collection").performClick()
+        compose.onNodeWithContentDescription("Collapse Collection").performClick()
         compose.onNodeWithText("Favorites").assertDoesNotExist()
         compose.onNodeWithText("Evening playlist").assertDoesNotExist()
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithText("Collection").assertIsDisplayed()
         compose.onNodeWithText("Favorites").assertDoesNotExist()
         compose.onNodeWithText("All Music").assertIsDisplayed()
-        compose.onNodeWithText("Collection").performClick()
+        compose.onNodeWithContentDescription("Expand Collection").performClick()
         compose.onNodeWithText("Favorites").assertIsDisplayed()
         compose.onNodeWithText("Evening playlist").assertIsDisplayed().assertIsSelected()
-        compose.onNodeWithText("Other").performClick()
+        compose.onNodeWithContentDescription("Expand Other").performClick()
         compose.onNodeWithText("Other playlist").assertIsDisplayed().assertIsNotSelected()
-        compose.onNodeWithText("Favorites").performClick()
+        compose.onNodeWithContentDescription("Collapse Favorites").performClick()
         compose.onNodeWithText("Evening playlist").assertDoesNotExist()
         compose.onNodeWithText("Collection").assertIsDisplayed()
         compose.onNodeWithText("All Music").assertIsDisplayed()
@@ -322,7 +325,7 @@ class LandscapeUiTest {
         setNestedLibrary()
         compose.setContent { MusicTheme { LibraryBrowser(model) {} } }
         compose.onNodeWithText("Evening playlist").assertIsSelected()
-        compose.onNodeWithText("Other").performClick()
+        compose.onNodeWithContentDescription("Expand Other").performClick()
         compose.onNodeWithText("Other playlist").performClick()
         compose.onNodeWithText("Other playlist").assertIsDisplayed().assertIsSelected()
         compose.onNodeWithText("Other").assert(

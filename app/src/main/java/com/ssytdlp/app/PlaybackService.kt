@@ -17,7 +17,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.image.ImageDecoder
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession
@@ -114,6 +114,8 @@ class PlaybackService : MediaLibraryService() {
             throw IllegalStateException("Sign in before playing music.")
         }
         val renderers = object : DefaultRenderersFactory(this) {
+            override fun getImageDecoderFactory(): ImageDecoder.Factory = playerImageDecoderFactory()
+
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean,
                 enableAudioTrackPlaybackParams: Boolean): AudioSink =
                 DefaultAudioSink.Builder(context)
@@ -123,7 +125,7 @@ class PlaybackService : MediaLibraryService() {
                     .build()
         }
         val player = ExoPlayer.Builder(this, renderers)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(source))
+            .setMediaSourceFactory(ServerMediaSourceFactory(source, app.api, account))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -134,14 +136,14 @@ class PlaybackService : MediaLibraryService() {
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 playing.value = isPlaying
-                if (isPlaying) cache?.cacheCurrent(player.currentMediaItem?.localConfiguration?.uri, retry = true)
+                if (isPlaying) cache?.cacheCurrent(player.cacheableUri(), retry = true)
             }
             override fun onEvents(player: Player, events: Player.Events) {
                 if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_TIMELINE_CHANGED)) {
                     session?.takeIf { it.player === player }?.let(callback::updateVideoAction)
                 }
                 if (player.playWhenReady && player.playbackState != Player.STATE_IDLE) {
-                    cache?.cacheCurrent(player.currentMediaItem?.localConfiguration?.uri)
+                    cache?.cacheCurrent(player.cacheableUri())
                 }
             }
         })
@@ -150,6 +152,9 @@ class PlaybackService : MediaLibraryService() {
         }
         return player
     }
+
+    private fun Player.cacheableUri(): Uri? = currentMediaItem?.takeUnless { it.asTrack()?.mediaType == "video" }
+        ?.localConfiguration?.uri
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
@@ -177,8 +182,15 @@ internal fun Track.playbackMetadata(): MediaMetadata.Builder = MediaMetadata.Bui
     .setTitle(displayTitle).setArtist(displayArtist).setAlbumTitle(album).setIsPlayable(true).setIsBrowsable(false)
     .setMediaType(if (mediaType == "video") MediaMetadata.MEDIA_TYPE_VIDEO else MediaMetadata.MEDIA_TYPE_MUSIC)
 
+@androidx.annotation.OptIn(UnstableApi::class)
 fun Track.toMediaItem(api: ServerApi, artworkUri: Uri? = null): MediaItem = MediaItem.Builder()
     .setMediaId(key).setUri(api.url(requireNotNull(streamUrl) { "This file is not playable." }))
+    .apply {
+        if (mediaType == "image") {
+            setMimeType(requireNotNull(photoMimeType(name)) { "Unsupported photo format." })
+            setImageDurationMs(PHOTO_DURATION_MS)
+        }
+    }
     .setMediaMetadata(playbackMetadata().setArtworkUri(artworkUri)
         .setExtras(Bundle().apply { putString("track", ApiJson.encodeToString(this@toMediaItem)) }).build()).build()
 

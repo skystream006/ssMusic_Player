@@ -132,7 +132,7 @@ class PlaylistEditingTest {
             FolderAccessEditor(model)
         } }
         compose.onNodeWithText("Favorites").assertDoesNotExist()
-        compose.onNodeWithText("Collection").performClick()
+        compose.onNodeWithContentDescription("Expand Collection").performClick()
         assertFalse("parent" in browsing.expandedFolders)
         compose.onNodeWithText("Unlock").assertIsNotEnabled()
         compose.onNodeWithText("PIN").performTextInput("12345")
@@ -160,7 +160,7 @@ class PlaylistEditingTest {
             LibraryBrowser(model) {}
             FolderAccessEditor(model)
         } }
-        compose.onNodeWithText("Collection").performClick()
+        compose.onNodeWithContentDescription("Expand Collection").performClick()
         compose.onNodeWithContentDescription("Options for Favorites").performClick()
         compose.onNodeWithText("Create folder").performClick()
         compose.onNodeWithText("Folder name").performTextInput("Nested")
@@ -177,7 +177,7 @@ class PlaylistEditingTest {
         startModel()
         var dismissed = false
         compose.setContent { MusicTheme { LibraryBrowser(model) { dismissed = true } } }
-        compose.onNodeWithText("Collection").performClick()
+        compose.onNodeWithContentDescription("Expand Collection").performClick()
         compose.onNodeWithContentDescription("Options for Collection").performClick()
         compose.onNodeWithText("All music in this folder").performClick()
         waitFor { !model.library.loading }
@@ -331,7 +331,7 @@ class PlaylistEditingTest {
             browsing = rememberLibraryBrowsingState(model.library)
             LibraryBrowser(model, browsing) {}
         } }
-        compose.onNodeWithText("Collection").performClick()
+        compose.onNodeWithContentDescription("Expand Collection").performClick()
         assertTrue("parent" in browsing.expandedFolders)
         compose.onNodeWithContentDescription("New playlist").performClick()
         compose.onNodeWithText("Playlist name").performTextInput("New collection")

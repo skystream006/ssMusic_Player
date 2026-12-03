@@ -664,6 +664,108 @@ class AccountRefreshTest {
         assertNull(model.playback.controller)
     }
 
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-port")
+    fun selectingFolderListsServerVisibleMediaForSharedUsersAndClosesBrowser() {
+        val visible = listOf(Track("public", "song.mp3", title = "Visible song"),
+            Track("nested", "video.mp4", title = "Visible video", mediaType = "video"))
+        val model = startModel(user = account.user.copy(role = "shared")) { request ->
+            when (request.requestUrl!!.encodedPath) {
+                "/api/library" -> MockResponse().setBody(ApiJson.encodeToString(Library(entries = listOf(
+                    LibraryEntry("folder", "folder", "Shared collection"),
+                    LibraryEntry("nested", "folder", "Nested collection", parentId = "folder")))))
+                "/api/library/tracks" -> if (request.requestUrl!!.queryParameter("entryId") == "folder")
+                    MockResponse().setBody(ApiJson.encodeToString(TrackPage(files = visible))) else null
+                else -> null
+            }
+        }
+        val open = mutableStateOf(true)
+        compose.setContent {
+            MusicTheme {
+                LibraryScreen(model, PlaybackState(connected = true), {}) { _, _ -> }
+                if (open.value) LibraryBrowser(model) { open.value = false }
+            }
+        }
+        drainRequests()
+        compose.onNodeWithText("Shared collection").performClick()
+        waitFor { !model.library.loading && model.library.tracks.files == visible }
+        compose.runOnIdle {
+            assertFalse(open.value)
+            assertEquals("folder", model.library.selectedId)
+        }
+        compose.onNodeWithText("Visible song").assertIsDisplayed()
+        compose.onNodeWithText("Visible video").assertIsDisplayed()
+        compose.onNodeWithText("Nested collection").assertDoesNotExist()
+        val requests = drainRequests()
+        assertTrue(requests.isNotEmpty())
+        assertTrue(requests.all {
+            it.requestUrl!!.encodedPath == "/api/library/tracks" &&
+                it.requestUrl!!.queryParameter("entryId") == "folder" &&
+                it.getHeader("Authorization") == "Bearer ${account.session.token}"
+        })
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h800dp-port")
+    fun selectingLockedFolderWaitsForPinBeforeSelectingAndListingMedia() {
+        val unlocked = AtomicBoolean(false)
+        val visible = Track("private", "song.mp3", title = "Unlocked song")
+        val folder = LibraryEntry("locked", "folder", "PIN collection", isPrivate = true, locked = true)
+        fun catalog() = Library(entries = listOf(folder.copy(locked = !unlocked.get())))
+        val model = startModel { request ->
+            when (request.requestUrl!!.encodedPath) {
+                "/api/library" -> MockResponse().setBody(ApiJson.encodeToString(catalog()))
+                "/api/library/folders/locked/unlock" -> {
+                    unlocked.set(true)
+                    MockResponse().setHeader("Set-Cookie",
+                        "ssmusic_folder_access=grant; Secure; HttpOnly; Path=/")
+                        .setBody(ApiJson.encodeToString(catalog()))
+                }
+                "/api/library/tracks" -> if (request.requestUrl!!.queryParameter("entryId") == "locked")
+                    MockResponse().setBody(ApiJson.encodeToString(TrackPage(files = listOf(visible)))) else null
+                else -> null
+            }
+        }
+        val open = mutableStateOf(true)
+        compose.setContent {
+            MusicTheme {
+                LibraryScreen(model, PlaybackState(connected = true), {}) { _, _ -> }
+                if (open.value) LibraryBrowser(model) { open.value = false }
+                FolderAccessEditor(model)
+            }
+        }
+        drainRequests()
+        compose.onNodeWithText("PIN collection").performClick()
+        compose.onNodeWithText("Unlock folder").assertIsDisplayed()
+        compose.runOnIdle {
+            assertTrue(open.value)
+            assertNull(model.library.selectedId)
+            assertEquals(folder, model.folderAccessTarget?.entry)
+        }
+        assertTrue(drainRequests().isEmpty())
+        compose.onNodeWithText("PIN").performTextInput("123456")
+        compose.onNodeWithText("Unlock", substring = false).performClick()
+        waitFor { !model.busy && !model.library.loading && model.library.tracks.files == listOf(visible) }
+        compose.runOnIdle {
+            assertFalse(open.value)
+            assertEquals("locked", model.library.selectedId)
+        }
+        compose.onNodeWithText("Unlocked song").assertIsDisplayed()
+        val requests = drainRequests()
+        val unlock = requests.first()
+        assertEquals("/api/library/folders/locked/unlock", unlock.path)
+        assertEquals("POST", unlock.method)
+        assertEquals(ApiJson.parseToJsonElement("""{"pin":"123456"}"""),
+            ApiJson.parseToJsonElement(unlock.body.readUtf8()))
+        val reads = requests.drop(1)
+        assertTrue(reads.isNotEmpty())
+        assertTrue(reads.all {
+            it.requestUrl!!.queryParameter("entryId") == "locked" &&
+                it.getHeader("Cookie") == "ssmusic_folder_access=grant" &&
+                it.getHeader("Authorization") == "Bearer ${account.session.token}"
+        })
+    }
+
     @Test fun pageSizeAppliesToEverySelectionAndRefreshWithoutChangingPlaybackOrFetchingOnResize() {
         val settings = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
         settings.edit().putInt("items_per_page", 100).commit()

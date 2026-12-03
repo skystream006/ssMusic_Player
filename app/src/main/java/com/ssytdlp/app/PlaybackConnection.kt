@@ -42,7 +42,9 @@ class PlaybackConnection(
         override fun onEvents(player: Player, events: Player.Events) { snapshot() }
         override fun onPlayerError(error: PlaybackException) {
             DebugLog.event(DebugEvent.PLAYBACK_FAILURE, status = error.errorCode, error = error)
-            mutableState.value = mutableState.value.copy(error = "Playback failed. Check your connection or sign in again, then retry.")
+            mutableState.value = mutableState.value.copy(error = generateSequence<Throwable>(error) { it.cause }
+                .filterIsInstance<VideoPlaybackException>().firstOrNull()?.message
+                ?: "Playback failed. Check your connection or sign in again, then retry.")
         }
     }
 
