@@ -35,8 +35,8 @@ internal class WifiNetwork(context: Context) {
         val network = connectivity.activeNetwork ?: return null
         val capabilities = connectivity.getNetworkCapabilities(network) ?: return null
         return network.networkHandle.takeIf {
-            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
-                !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
         }
     }
 }

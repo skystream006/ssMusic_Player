@@ -221,7 +221,7 @@ internal fun LanPlaybackSetting(
         AlertDialog(onDismissRequest = { editing = false }, title = { Text("LAN-first playback") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("On Wi-Fi, prefer this server for library browsing, folder PIN access, editing, audio, and song video. " +
+                    Text("On Wi-Fi or VPN, prefer this server for library browsing, folder PIN access, editing, audio, and song video. " +
                         "A valid LAN connection also provides tertiary-only access when this is the server's tertiary hostname. " +
                         "No separate tertiary address is needed. Both addresses must serve the same library and account.")
                     Text("Reads fall back to the primary server if LAN is unavailable. Changes are never automatically " +
