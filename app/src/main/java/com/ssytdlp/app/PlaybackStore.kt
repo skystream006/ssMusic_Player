@@ -5,6 +5,7 @@ import androidx.media3.common.Player
 import com.ssytdlp.app.core.Account
 import com.ssytdlp.app.core.ApiJson
 import com.ssytdlp.app.core.Track
+import com.ssytdlp.app.core.privacy
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 
@@ -15,7 +16,12 @@ data class SavedPlayback(
     val position: Long = 0,
     val shuffle: Boolean = false,
     val repeat: Int = Player.REPEAT_MODE_OFF
-)
+) {
+    val hasPrivateCurrent: Boolean
+        get() = queue.getOrNull(index.coerceIn(0, queue.lastIndex.coerceAtLeast(0)))?.let {
+            it.privatePlayback || it.privacy().isPrivate
+        } == true
+}
 
 class PlaybackStore(context: Context) {
     private val preferences = context.getSharedPreferences("playback", Context.MODE_PRIVATE)
@@ -37,10 +43,15 @@ class PlaybackStore(context: Context) {
     @Synchronized fun playback(account: Account): SavedPlayback? {
         if (!owns(account)) return null
         val saved = preferences.getString("snapshot", null) ?: return null
-        return runCatching { ApiJson.decodeFromString<SavedPlayback>(saved) }.getOrElse {
+        val snapshot = runCatching { ApiJson.decodeFromString<SavedPlayback>(saved) }.getOrElse {
             preferences.edit().remove("snapshot").apply()
             null
         }
+        if (snapshot?.hasPrivateCurrent == true) {
+            clearPlayback()
+            return null
+        }
+        return snapshot
     }
 
     @Synchronized internal fun clearPlayback() {
@@ -49,6 +60,10 @@ class PlaybackStore(context: Context) {
 
     @Synchronized fun savePlayback(account: Account, snapshot: SavedPlayback, synchronous: Boolean = false) {
         if (!owns(account)) return
+        if (snapshot.hasPrivateCurrent) {
+            clearPlayback()
+            return
+        }
         val encoded = ApiJson.encodeToString(snapshot)
         if (!synchronous && preferences.getString("snapshot", null) == encoded) return
         val edit = preferences.edit().putString("snapshot", encoded)

@@ -467,7 +467,8 @@ private fun SongActionsMenu(model: MusicViewModel, track: Track?, source: SongMe
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
 
             SongMenuHeading("List actions")
-            PlayNextMenuItem(model, track, close)
+            PlayNextMenuItem(model, if (source == SongMenuSource.LibraryRow)
+                track.withPlaybackPrivacy(model.library.library, model.library.selectedId) else track, close)
             if (source is SongMenuSource.QueueRow) {
                 DropdownMenuItem(text = { Text("Remove from queue") },
                     leadingIcon = { Icon(Icons.Rounded.Close, null) }, onClick = { close(); source.remove() })
@@ -486,7 +487,10 @@ private fun SongActionsMenu(model: MusicViewModel, track: Track?, source: SongMe
             }
             if (source == SongMenuSource.LibraryRow) {
                 DropdownMenuItem(text = { Text("Add to queue") },
-                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null) }, onClick = { close(); model.playback.enqueue(track) })
+                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null) }, onClick = {
+                        close()
+                        model.playback.enqueue(track.withPlaybackPrivacy(model.library.library, model.library.selectedId))
+                    })
             }
         }
         if (canEdit && transcribe) TranscribeDialog(model, track) { transcribe = false }

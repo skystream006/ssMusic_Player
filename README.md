@@ -534,6 +534,9 @@ opens Now Playing's Queue tab when a saved queue is available, scrolled to the
 current song, or Library when the queue is empty. In landscape, the queue remains
 beside the Player and Lyrics tabs and opens at the current song.
 The saved queue is restored paused; press Play to continue from the saved timestamp.
+When the current song or video is private or was queued from a private playlist,
+saved playback is cleared, so it will not load when the app restarts. This does not
+stop live or background playback; playing a public item allows saving again.
 Position is checkpointed every 30 seconds while playing and on seeks, pauses, queue
 changes, leaving the foreground, and service shutdown. Reopening while background playback continues does
 not interrupt it. Sign-out, session expiry, or switching accounts/servers clears

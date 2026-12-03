@@ -3,7 +3,20 @@ package com.ssytdlp.app
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import com.ssytdlp.app.core.Account
+import com.ssytdlp.app.core.Library
 import com.ssytdlp.app.core.Track
+import com.ssytdlp.app.core.privacy
+
+internal fun Track.withPlaybackPrivacy(library: Library, sourceId: String? = null): Track {
+    // A private synthetic playlist can contain otherwise public songs.
+    val privateSource = privatePlayback || privacy().isPrivate ||
+        privacy(library.jobs.find { it.id == jobId } ?: sourceJob).isPrivate ||
+        library.playlists.any { (it.id == sourceId || it.id == playlistId) && it.isPrivate } ||
+        library.entries.any { (it.id == sourceId || it.id == playlistId) && it.isPrivate }
+    return copy(privatePlayback = privateSource, noVocalsVersion = noVocalsVersion?.let {
+        it.copy(privatePlayback = privateSource || it.privatePlayback).withPlaybackPrivacy(library, sourceId)
+    })
+}
 
 internal class PlaybackPersistence(
     private val player: Player,

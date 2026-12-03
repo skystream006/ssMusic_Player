@@ -177,8 +177,10 @@ data class LibraryState(
 
 internal fun Track.withReplacedFile(file: Track): Track = when {
     key == file.key -> file.copy(playlistId = playlistId, playlistTitle = playlistTitle,
-        noVocalsVersion = file.noVocalsVersion ?: noVocalsVersion, transcription = null,
-        libraryOwnerId = libraryOwnerId)
+        noVocalsVersion = (file.noVocalsVersion ?: noVocalsVersion)?.let {
+            it.copy(privatePlayback = privatePlayback || file.privatePlayback || it.privatePlayback)
+        }, transcription = null,
+        libraryOwnerId = libraryOwnerId, privatePlayback = privatePlayback || file.privatePlayback)
     noVocalsVersion?.key == file.key -> copy(noVocalsVersion = noVocalsVersion?.withReplacedFile(file))
     else -> this
 }
@@ -603,7 +605,8 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
     }
     fun sortLibrary(sort: TrackSort) { library = library.copy(sort = sort, page = 1) }
     fun playLibrary(index: Int) {
-        playback.play(library.orderedSelection, library.pageOffset + index)
+        playback.play(library.orderedSelection.map { it.withPlaybackPrivacy(library.library, library.selectedId) },
+            library.pageOffset + index)
     }
     fun choosePageSize(size: LibraryPageSize) {
         if (library.pageSize == size) return
@@ -786,7 +789,8 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
         val result = ApiJson.decodeFromJsonElement<TrackPage>(api.request("/api/jobs/${encode(job.id)}/files"))
         val tracks = result.files.filter {
             it.isPlayable && it.streamUrl != null && !it.name.startsWith("[NoVocals]/", ignoreCase = true)
-        }.map { it.copy(jobId = job.id, playlistTitle = job.playlistTitle) }
+        }.map { it.copy(jobId = job.id, playlistTitle = job.playlistTitle, sourceJob = job)
+            .withPlaybackPrivacy(library.library) }
         if (tracks.isEmpty()) message("No playable files are available yet.") else playback.play(tracks)
     }
 
