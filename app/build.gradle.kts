@@ -63,6 +63,11 @@ android {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
             it.maxHeapSize = "2g"
+            it.systemProperty(
+                "robolectric.dependency.repo.url",
+                providers.systemProperty("robolectric.dependency.repo.url")
+                    .getOrElse("https://repo.maven.apache.org/maven2")
+            )
             // The bundled AVIF decoder contains Java 21 bytecode.
             it.javaLauncher.set(project.extensions.getByType<JavaToolchainService>().launcherFor {
                 languageVersion.set(JavaLanguageVersion.of(21))
