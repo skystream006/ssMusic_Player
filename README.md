@@ -234,7 +234,7 @@ hostname. This is a separate session: the primary server's token is never sent
 to the LAN server, and LAN sign-in does not replace the primary account. Sign in
 with the **same account** at both addresses.
 
-On Wi-Fi, a valid LAN session is preferred for library browsing, folder PIN
+On Wi-Fi or VPN (including a VPN over cellular), a valid LAN session is preferred for library browsing, folder PIN
 access, playlist edits, artwork, lyrics, uploads, audio, song video, and cache
 fills. If this LAN hostname is the server's tertiary origin, tertiary-only
 playlists are available automatically; no separate tertiary address setting or
@@ -248,15 +248,17 @@ skipped for 30 seconds. PIN/permission/validation errors from a reachable LAN
 server are shown directly, not retried at primary. Mutations/uploads are never
 automatically replayed at another address after a LAN attempt: if interrupted,
 refresh before retrying. Media3 retries interrupted streams at their playback
-offset. A different active Wi-Fi network or LAN configuration is reconsidered
-immediately. Cellular and VPN connections use primary. Refresh the library
+offset. A different active Wi-Fi/VPN network or LAN configuration is reconsidered
+immediately. Direct cellular connections without a VPN use primary. Refresh the library
 after a network change to see the selections available at that address.
 
 Both addresses must serve the same library with compatible media paths and
 permissions. Use a hostname with a trusted HTTPS certificate (system-trusted or
 trusted through an installed user CA); HTTP, raw IP addresses for passkey
 sign-in, and TLS verification bypasses are not supported. The LAN hostname
-must resolve to the server's LAN address on your Wi-Fi.
+must resolve to the server's LAN address on your Wi-Fi or through your VPN.
+The VPN must provide a route to that address and DNS resolution for the hostname;
+the phone does not need its own LAN-subnet IP address.
 
 The LAN address and session are encrypted on-device and bound to the primary
 account. An expired or rejected LAN session disables LAN playback until you

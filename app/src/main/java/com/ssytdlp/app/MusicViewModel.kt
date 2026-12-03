@@ -562,7 +562,7 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
                 val account = Account(authorization.origin, response.user, response.session)
                 if (lanConfig != null && primary != null) {
                     sessions.saveLanAccount(primary, lanConfig, account)
-                    message("LAN signed in. Library and playback will prefer the LAN server on Wi-Fi.")
+                    message("LAN signed in. Library and playback will prefer the LAN server on Wi-Fi or VPN.")
                     refresh()
                 } else sessions.save(account)
             } catch (error: Exception) {
