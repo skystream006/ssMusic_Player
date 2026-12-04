@@ -344,7 +344,8 @@ internal fun PlayerMediaSurface(controls: Player?, state: PlaybackState, modifie
                     }, controls::seekToNextMediaItem,
                         { controls.shuffleModeEnabled = !controls.shuffleModeEnabled },
                         { controls.repeatMode = (controls.repeatMode + 1) % 3 }, compact = isLandscape(),
-                        videoReadyEndMs = linkedVideoEnd.value, videoSeeking = media == "video")
+                        videoReadyEndMs = linkedVideoEnd.value, videoSeeking = media == "video",
+                        seekWhileDragging = media == "video")
                 }
             }
         }

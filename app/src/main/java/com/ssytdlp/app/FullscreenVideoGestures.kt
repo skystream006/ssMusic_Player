@@ -79,9 +79,11 @@ internal fun BoxScope.FullscreenVideoGestures(
                             event.changes.forEach { it.consume() }
                             if (axis == true) {
                                 latestState.seekableEndMs?.let { end ->
-                                    target = (startPosition + (distance.x / size.width * 120_000).toLong())
+                                    val next = (startPosition + (distance.x / size.width * 120_000).toLong())
                                         .coerceIn(0L, end)
-                                    feedback = "Seek ${timestamp(requireNotNull(target))}"
+                                    if (next != target) player?.seekTo(next)
+                                    target = next
+                                    feedback = "Seek ${timestamp(next)}"
                                 }
                             } else if (start.x < size.width / 2f) {
                                 val value = (brightness - distance.y / size.height).coerceIn(0.01f, 1f)
@@ -98,9 +100,6 @@ internal fun BoxScope.FullscreenVideoGestures(
                         }
                     }
                 } while (event.changes.any { it.pressed })
-                target?.let { position ->
-                    latestState.seekableEndMs?.let { end -> player?.seekTo(position.coerceIn(0L, end)) }
-                }
             } finally {
                 feedback = null
             }

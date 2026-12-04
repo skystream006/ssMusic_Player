@@ -508,14 +508,14 @@ internal fun TrackSortMenu(description: String, enabled: Boolean, selected: Trac
 fun LibraryBrowser(model: MusicViewModel, browsing: LibraryBrowsingState = rememberLibraryBrowsingState(model.library), dismiss: () -> Unit) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    ModalBottomSheet(onDismissRequest = dismiss, sheetState = sheet,
+    ModalBottomSheet(onDismissRequest = dismiss, sheetState = sheet, modifier = Modifier.testTag("library-browser-sheet"),
         properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false)) {
         BackHandler {
             scope.launch { sheet.hide() }.invokeOnCompletion {
                 if (!sheet.isVisible) dismiss()
             }
         }
-        LibraryBrowserPane(model, Modifier.fillMaxHeight(0.85f), browsing, dismiss)
+        LibraryBrowserPane(model, Modifier.fillMaxHeight(), browsing, dismiss)
     }
 }
 

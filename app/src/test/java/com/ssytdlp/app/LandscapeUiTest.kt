@@ -270,6 +270,19 @@ class LandscapeUiTest {
 
     @Test
     @Config(sdk = [28, 34], qualifiers = "w360dp-h800dp-port")
+    fun browserOpensAtTheTopRatherThanLeavingAFractionalGap() {
+        setNestedLibrary()
+        compose.setContent { MusicTheme { LibraryBrowser(model) {} } }
+        compose.onNodeWithText("Evening playlist").assertIsDisplayed()
+        val sheet = compose.onNodeWithTag("library-browser-sheet").getUnclippedBoundsInRoot()
+        val windowHeight = (ShadowDialog.getLatestDialog().window!!.decorView.height /
+            compose.activity.resources.displayMetrics.density).dp
+        assertTrue("Library browser should fill the window up to its top safe area: $sheet in $windowHeight",
+            sheet.height >= windowHeight - 32.dp)
+    }
+
+    @Test
+    @Config(sdk = [28, 34], qualifiers = "w360dp-h800dp-port")
     fun browserBackDismissesWithoutChangingTheSelectedPlaylist() {
         setNestedLibrary()
         var open by mutableStateOf(true)
@@ -378,15 +391,15 @@ class LandscapeUiTest {
 
     @Test
     @Config(qualifiers = "w360dp-h800dp-port")
-    fun browserOutsideTapStillDismissesFromNestedFolder() {
+    fun browserDragDownDismissesFromNestedFolder() {
         setNestedLibrary()
         var open by mutableStateOf(true)
         compose.setContent {
             MusicTheme { if (open) LibraryBrowser(model) { open = false } }
         }
         compose.onNodeWithText("Evening playlist").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Close sheet").performTouchInput {
-            click(percentOffset(0.5f, 0.02f))
+        compose.onNodeWithTag("library-browser-sheet").performTouchInput {
+            swipe(percentOffset(0.5f, 0.02f), percentOffset(0.5f, 0.9f), durationMillis = 300)
         }
         compose.waitUntil(5_000) { !open }
         compose.onNode(isDialog()).assertDoesNotExist()
