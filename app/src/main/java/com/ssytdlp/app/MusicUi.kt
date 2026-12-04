@@ -170,7 +170,7 @@ fun MusicApp(model: MusicViewModel, requestNotifications: () -> Unit) {
     val snackbar = remember { SnackbarHostState() }
     var screen by rememberSaveable { mutableIntStateOf(0) }
     var playerExpanded by rememberSaveable(account?.origin, account?.user?.id) {
-        mutableStateOf(if (playback.connected) playback.queue.isNotEmpty()
+        mutableStateOf(if (playback.connected) playback.queue.isNotEmpty() && !model.viewingPrivateMedia
             else account?.let { model.sessions.playback.playback(it) }?.queue?.isNotEmpty() == true)
     }
     var settingsReturnPlayer by rememberSaveable(account?.origin, account?.user?.id) { mutableStateOf(false) }
@@ -182,9 +182,21 @@ fun MusicApp(model: MusicViewModel, requestNotifications: () -> Unit) {
     LaunchedEffect(account?.user?.isShared, screen) {
         if (account?.user?.isShared == true && screen == 3) screen = 2
     }
+    var consumedReturnGeneration by rememberSaveable(account?.origin, account?.user?.id) { mutableLongStateOf(0L) }
+    LaunchedEffect(model.libraryReturnGeneration) {
+        if (model.libraryReturnGeneration != consumedReturnGeneration) {
+            if (model.libraryReturnGeneration > 0) {
+                playerExpanded = false
+                screen = 0
+                libraryBrowser = false
+            }
+            consumedReturnGeneration = model.libraryReturnGeneration
+        }
+    }
     val hasPlayer = account != null && (playback.track != null || playerExpanded && !playback.connected)
     val back: () -> Unit = {
         if (playerExpanded && hasPlayer) playerExpanded = false
+        else if (screen == 0 && account != null) libraryBrowser = true
         else screen = when (screen) {
             3 -> 2
             2 -> {

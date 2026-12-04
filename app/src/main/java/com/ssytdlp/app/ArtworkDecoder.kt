@@ -2,8 +2,26 @@ package com.ssytdlp.app
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import androidx.exifinterface.media.ExifInterface
+import java.io.ByteArrayInputStream
 import java.nio.ByteBuffer
 import org.aomedia.avif.android.AvifDecoder
+
+internal fun decodePhotoBitmap(bytes: ByteArray): Bitmap? {
+    if (bytes.isEmpty() || bytes.size > 32 * 1024 * 1024) return null
+    // BitmapFactory does not apply the camera's EXIF orientation.
+    val exif = ExifInterface(ByteArrayInputStream(bytes))
+    val transform = Matrix().apply {
+        if (exif.isFlipped) postScale(-1f, 1f)
+        postRotate(exif.rotationDegrees.toFloat())
+    }
+    val bitmap = decodeArtworkBitmap(bytes, maxBytes = 32 * 1024 * 1024) ?: return null
+    if (transform.isIdentity) return bitmap
+    return try {
+        Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, transform, true)
+    } finally { bitmap.recycle() }
+}
 
 internal fun decodeArtworkBitmap(bytes: ByteArray, thumbnail: Boolean = false, targetPixels: Int = 1024,
     maxBytes: Int = if (thumbnail) 64 * 1024 else 2 * 1024 * 1024): Bitmap? {

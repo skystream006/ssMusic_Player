@@ -289,6 +289,44 @@ class LandscapeUiTest {
 
     @Test
     @Config(qualifiers = "w360dp-h800dp-port")
+    fun backFromPlaylistOpensLibraryBrowserAndKeepsTheSelection() {
+        prepareStartup(initialPlayback = PlaybackState(connected = true))
+        setNestedLibrary()
+        compose.setContent { MusicApp(model) {} }
+        compose.onNode(isDialog()).assertDoesNotExist()
+        pressBackWithoutLeavingApp()
+        compose.onNode(isDialog()).assertIsDisplayed()
+        compose.onNode(hasText("Evening playlist") and hasAnyAncestor(isDialog())).assertIsDisplayed().assertIsSelected()
+        compose.runOnIdle { assertEquals("playlist", model.library.selectedId) }
+        compose.runOnUiThread { ShadowDialog.getLatestDialog().onBackPressed() }
+        compose.onNode(isDialog()).assertDoesNotExist()
+        compose.runOnIdle { assertEquals("playlist", model.library.selectedId) }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-port")
+    fun returningFromPrivatePlayerShowsPublicLibraryWithoutStoppingLivePlayback() {
+        val privatePlayback = playback.copy(track = track.copy(isPrivate = true))
+        prepareStartup(initialPlayback = privatePlayback)
+        setNestedLibrary()
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { MusicApp(model) {} }
+        compose.onNodeWithTag("now-playing-pane").assertDoesNotExist()
+        compose.onNode(hasText("First song") and hasAnyAncestor(hasTestTag("library-tracks")))
+            .performClick()
+        compose.onNodeWithTag("now-playing-pane").assertIsDisplayed()
+        compose.runOnIdle { model.onAppStopped(); model.onAppStarted() }
+        compose.onNodeWithTag("now-playing-pane").assertDoesNotExist()
+        compose.onNodeWithText("TRACKS").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(privatePlayback, playbackState().value) }
+        compose.onNodeWithText("First song").performClick()
+        compose.onNodeWithTag("now-playing-pane").assertIsDisplayed()
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithTag("now-playing-pane").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-port")
     fun browserExpandsOnlyTheSelectedPathAndRestoresCollapsedBranches() {
         setNestedLibrary()
         val restoration = StateRestorationTester(compose)

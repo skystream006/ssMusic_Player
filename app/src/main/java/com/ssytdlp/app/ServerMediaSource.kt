@@ -58,8 +58,12 @@ internal fun photoMimeType(name: String): String? = when (name.substringAfterLas
 @androidx.annotation.OptIn(UnstableApi::class)
 internal fun playerImageDecoderFactory(): ImageDecoder.Factory {
     val decoder = BitmapFactoryImageDecoder.Factory { data, length ->
-        decodeArtworkBitmap(if (length == data.size) data else data.copyOf(length), maxBytes = 32 * 1024 * 1024)
-            ?: throw ImageDecoderException("This photo could not be decoded or exceeds the photo memory limit.")
+        try {
+            decodePhotoBitmap(if (length == data.size) data else data.copyOf(length))
+                ?: throw ImageDecoderException("This photo could not be decoded or exceeds the photo memory limit.")
+        } catch (failure: IOException) {
+            throw ImageDecoderException(failure)
+        }
     }
     return object : ImageDecoder.Factory {
         override fun supportsFormat(format: Format): Int = RendererCapabilities.create(

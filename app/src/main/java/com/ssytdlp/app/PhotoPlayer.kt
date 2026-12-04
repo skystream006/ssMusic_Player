@@ -56,7 +56,7 @@ internal fun PhotoPlayer(state: PlaybackState, api: ServerApi?, account: Account
                         input.source().buffer().use { source ->
                             source.request(32 * 1024 * 1024L + 1)
                             if (source.buffer.size > 32 * 1024 * 1024) throw IOException("This photo exceeds the 32 MiB viewing limit.")
-                            decodeArtworkBitmap(source.readByteArray(), maxBytes = 32 * 1024 * 1024)?.asImageBitmap()
+                            decodePhotoBitmap(source.readByteArray())?.asImageBitmap()
                                 ?: throw IOException("This photo could not be decoded or exceeds the photo memory limit.")
                         }
                     }

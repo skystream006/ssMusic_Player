@@ -705,6 +705,76 @@ class AccountRefreshTest {
         })
     }
 
+    @Test fun returningFromPrivateMediaRestoresLastPublicSelectionWithoutChangingPlayback() {
+        val public = LibraryEntry("public", "playlist", "Public playlist")
+        val secret = LibraryEntry("secret", "playlist", "Private playlist", isPrivate = true)
+        val catalog = AtomicReference(Library(entries = listOf(public, secret)))
+        val model = startModel { request ->
+            if (request.requestUrl!!.encodedPath == "/api/library")
+                MockResponse().setBody(ApiJson.encodeToString(catalog.get())) else null
+        }
+        perform(model) { model.selectLibrary(public.id) }
+        perform(model) { model.selectLibrary(secret.id) }
+        assertEquals(public.id, sessions.playback.selectedLibrary(account))
+        val live = PlaybackState(connected = true, playing = true,
+            track = Track("job", "secret.jpg", mediaType = "image", isPrivate = true), position = 4_000)
+        setPlayback(model, live)
+        compose.runOnIdle { model.onAppStopped(); model.onAppStarted() }
+        waitFor { !model.library.loading && model.library.selectedId == public.id && model.library.tracks.files.isNotEmpty() }
+        assertEquals(public.id, sessions.playback.selectedLibrary(account))
+        assertEquals(live, model.playback.state.value)
+
+        perform(model) { model.selectLibrary(secret.id) }
+        catalog.set(Library(entries = listOf(public.copy(isPrivate = true), secret)))
+        compose.runOnIdle { model.onAppStopped(); model.onAppStarted() }
+        waitFor { !model.library.loading && model.library.selectedId == null && model.library.tracks.files.isNotEmpty() }
+        assertNull(sessions.playback.selectedLibrary(account))
+        catalog.set(Library(entries = listOf(public, secret)))
+        perform(model) { model.refresh() }
+        perform(model) { model.selectLibrary(public.id) }
+        perform(model) { model.selectLibrary(secret.id) }
+        catalog.set(Library(entries = listOf(secret)))
+        compose.runOnIdle { model.onAppStopped(); model.onAppStarted() }
+        waitFor { !model.library.loading && model.library.selectedId == null && model.library.tracks.files.isNotEmpty() }
+        assertNull(sessions.playback.selectedLibrary(account))
+        assertEquals(live, model.playback.state.value)
+    }
+
+    @Test fun privateSelectionUnderPinFolderNeverReplacesSavedPublicPlaylistAndSurvivesRecreation() {
+        val public = LibraryEntry("public", "playlist")
+        val folder = LibraryEntry("folder", "folder", isPrivate = true)
+        val secret = LibraryEntry("child", "playlist", parentId = folder.id)
+        val catalog = Library(entries = listOf(public, folder, secret))
+        val model = startModel { request ->
+            if (request.requestUrl!!.encodedPath == "/api/library")
+                MockResponse().setBody(ApiJson.encodeToString(catalog)) else null
+        }
+        perform(model) { model.selectLibrary(public.id) }
+        perform(model) { model.selectLibrary(secret.id) }
+        assertEquals(public.id, sessions.playback.selectedLibrary(account))
+        compose.runOnUiThread { models.clear() }
+        val recreated = createModel(collectSession = true, connectPlayback = false)
+        waitFor { recreated.library.selectedId == public.id && !recreated.library.loading &&
+            recreated.library.tracks.files.isNotEmpty() }
+        assertEquals(public.id, sessions.playback.selectedLibrary(account))
+    }
+
+    @Test fun legacyPrivateSavedSelectionAndMissingPublicHistoryFallBackToAllMusic() {
+        sessions.save(account)
+        sessions.playback.saveSelectedLibrary(account, "secret")
+        val model = startModel { request ->
+            if (request.requestUrl!!.encodedPath == "/api/library")
+                MockResponse().setBody(ApiJson.encodeToString(Library(entries =
+                    listOf(LibraryEntry("secret", "playlist", isPrivate = true))))) else null
+        }
+        assertNull(model.library.selectedId)
+        assertNull(sessions.playback.selectedLibrary(account))
+        perform(model) { model.selectLibrary("secret") }
+        compose.runOnIdle { model.onAppStopped(); model.onAppStarted() }
+        waitFor { model.library.selectedId == null && !model.library.loading && model.library.tracks.files.isNotEmpty() }
+        assertNull(sessions.playback.selectedLibrary(account))
+    }
+
     @Test
     @Config(qualifiers = "w320dp-h800dp-port")
     fun selectingLockedFolderWaitsForPinBeforeSelectingAndListingMedia() {
