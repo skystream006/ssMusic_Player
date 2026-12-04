@@ -38,6 +38,16 @@ class MainActivity : ComponentActivity() {
         consumeIntent(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        model.onAppStarted()
+    }
+
+    override fun onStop() {
+        if (!isChangingConfigurations) model.onAppStopped()
+        super.onStop()
+    }
+
     private fun consumeIntent(intent: Intent) {
         when (intent.action) {
             Intent.ACTION_VIEW -> intent.dataString?.let(model::callback)

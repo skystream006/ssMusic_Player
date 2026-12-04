@@ -2,6 +2,8 @@ package com.ssytdlp.app
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.graphics.Color
+import androidx.exifinterface.media.ExifInterface
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
@@ -32,6 +34,7 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.rules.TemporaryFolder
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -41,6 +44,7 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class TrackArtworkTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val photos = TemporaryFolder()
     private val account = mutableStateOf<Account?>(Account("https://music.example", User("listener", role = "shared"),
         Session("test", "2099-01-01T00:00:00Z")))
     private val track = Track("source", "song.mp3", title = "Song", rating = 3,
@@ -87,6 +91,45 @@ class TrackArtworkTest {
             album.recycle()
         }
         assertNull(decodeArtworkBitmap(ByteArray(2 * 1024 * 1024 + 1)))
+    }
+
+    @Test fun photosKeepTheAuthoredCameraOrientationWithoutFittingRotation() {
+        val source = Bitmap.createBitmap(48, 32, Bitmap.Config.ARGB_8888)
+        val colors = listOf(Color.RED, Color.GREEN, Color.BLUE, Color.YELLOW)
+        for (y in 0 until source.height) for (x in 0 until source.width) {
+            source.setPixel(x, y, colors[(if (y < 16) 0 else 2) + if (x < 24) 0 else 1])
+        }
+        val file = photos.newFile("camera.jpg")
+        try {
+            file.outputStream().use { source.compress(Bitmap.CompressFormat.JPEG, 100, it) }
+            val expected = listOf(
+                listOf(0, 1, 2, 3), listOf(1, 0, 3, 2), listOf(3, 2, 1, 0), listOf(2, 3, 0, 1),
+                listOf(0, 2, 1, 3), listOf(2, 0, 3, 1), listOf(3, 1, 2, 0), listOf(1, 3, 0, 2))
+            for (orientation in 1..8) {
+                ExifInterface(file).apply {
+                    setAttribute(ExifInterface.TAG_ORIENTATION, orientation.toString())
+                    saveAttributes()
+                }
+                val bitmap = requireNotNull(decodePhotoBitmap(file.readBytes()))
+                try {
+                    assertEquals(if (orientation >= 5) 32 else 48, bitmap.width)
+                    assertEquals(if (orientation >= 5) 48 else 32, bitmap.height)
+                    val actual = listOf(bitmap.getPixel(4, 4), bitmap.getPixel(bitmap.width - 5, 4),
+                        bitmap.getPixel(4, bitmap.height - 5), bitmap.getPixel(bitmap.width - 5, bitmap.height - 5))
+                    actual.zip(expected[orientation - 1]).forEach { (pixel, index) ->
+                        val color = colors[index]
+                        assertTrue("Wrong photo orientation $orientation",
+                            kotlin.math.abs(Color.red(pixel) - Color.red(color)) < 20 &&
+                                kotlin.math.abs(Color.green(pixel) - Color.green(color)) < 20 &&
+                                kotlin.math.abs(Color.blue(pixel) - Color.blue(color)) < 20)
+                    }
+                } finally { bitmap.recycle() }
+            }
+        } finally { source.recycle() }
+        val plain = requireNotNull(decodePhotoBitmap(imageBytes(48, 32, Bitmap.CompressFormat.PNG)))
+        assertEquals(48, plain.width)
+        assertEquals(32, plain.height)
+        plain.recycle()
     }
 
     @Test fun nativeAvifSourceBudgetAccountsForHighBitDepthAndAlphaPlanes() {

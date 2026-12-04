@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -263,6 +264,13 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
     internal var queuePlaylistDraft by mutableStateOf<QueuePlaylistDraft?>(null)
         private set
     private var playlistReloadRequired = false
+    private var restoringLibrarySelection = true
+    private var privateReturnOwner: MetadataOwner? = null
+    internal var libraryReturnGeneration by mutableLongStateOf(0L)
+        private set
+    internal val viewingPrivateMedia: Boolean
+        get() = !library.library.isPublicSelection(library.selectedId) ||
+            playback.state.value.track?.let { it.privatePlayback || library.privacy(it).isPrivate } == true
     var signingIn by mutableStateOf(false)
         private set
     internal var lanLoginPending by mutableStateOf(sessions.pending?.let {
@@ -322,6 +330,8 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
                 folderAccessError = null
                 queuePlaylistDraft = null
                 playlistReloadRequired = false
+                restoringLibrarySelection = true
+                privateReturnOwner = null
                 if (account == null) {
                     operation?.cancel()
                     trackRequest?.cancel()
@@ -585,13 +595,38 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
 
     fun message(text: String?) { notice = text }
 
+    internal fun onAppStopped() {
+        privateReturnOwner = currentMetadataOwner?.takeIf { viewingPrivateMedia }
+    }
+
+    internal fun onAppStarted() {
+        val owner = privateReturnOwner ?: return
+        privateReturnOwner = null
+        if (currentMetadataOwner != owner) return
+        val account = sessions.account.value ?: return
+        val saved = sessions.playback.selectedLibrary(account)
+        val selection = saved.takeIf { library.library.isPublicSelection(it) }
+        libraryReturnGeneration++
+        trackRequest?.cancel()
+        restoringLibrarySelection = true
+        library = library.copy(selectedId = selection, search = "", page = 1, tracks = TrackPage(), allPagesLoaded = false)
+        viewModelScope.launch {
+            runAction {
+                loadLibrary()
+                if (currentMetadataOwner == owner) refreshTracks()
+            }
+        }
+    }
+
     fun selectLibrary(entryId: String?) {
         library.library.entries.find { it.id == entryId && it.locked }?.let {
             openFolderAccess(it, unlock = true, onUnlocked = { selectLibrary(entryId) })
             return
         }
         library = library.copy(selectedId = entryId, page = 1, search = "", tracks = TrackPage(), allPagesLoaded = false)
-        sessions.account.value?.let { sessions.playback.saveSelectedLibrary(it, entryId) }
+        if (library.library.isPublicSelection(entryId)) {
+            sessions.account.value?.let { sessions.playback.saveSelectedLibrary(it, entryId) }
+        }
         refreshTracks()
     }
 
@@ -658,7 +693,15 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
             resetDeliveredLibrary()
         }
         library = library.withLibrary(result)
-        sessions.playback.saveSelectedLibrary(account, library.selectedId)
+        val saved = sessions.playback.selectedLibrary(account)
+        if (!result.isPublicSelection(saved)) sessions.playback.saveSelectedLibrary(account, null)
+        if (restoringLibrarySelection) {
+            library = library.copy(selectedId = saved.takeIf { result.isPublicSelection(it) })
+            restoringLibrarySelection = false
+        }
+        if (result.isPublicSelection(library.selectedId)) {
+            sessions.playback.saveSelectedLibrary(account, library.selectedId)
+        }
     }
 
     private fun acceptTrackPage(result: TrackPage) {

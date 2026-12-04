@@ -52,6 +52,8 @@ BMP photos appear in the player with fullscreen viewing and pinch/button zoom.
 Each photo displays for 10 seconds while playing; pause to keep it on screen or
 use Previous/Next to browse. Animated images display their first frame.
 Photos are downsampled to limit memory use; encoded files above 32 MiB cannot be viewed.
+Photos retain their authored orientation, including camera EXIF orientation, rather
+than being rotated to fit the screen.
 
 MP4, M4V, WebM, MOV, OGV, MKV, AVI, MPG, and MPEG videos use the server's
 compatible H.264/AAC adaptive stream. First playback may wait for server-side
@@ -553,6 +555,10 @@ The saved queue is restored paused; press Play to continue from the saved timest
 When the current song or video is private or was queued from a private playlist,
 saved playback is cleared, so it will not load when the app restarts. This does not
 stop live or background playback; playing a public item allows saving again.
+Private playlist visits do not replace the last saved non-private playlist or folder.
+After leaving private media, returning to the app opens that non-private selection,
+or All Music if it is missing, private, or unavailable. Background playback is unchanged.
+Back from a playlist's track list opens the Library browser.
 Position is checkpointed every 30 seconds while playing and on seeks, pauses, queue
 changes, leaving the foreground, and service shutdown. Reopening while background playback continues does
 not interrupt it. Sign-out, session expiry, or switching accounts/servers clears
