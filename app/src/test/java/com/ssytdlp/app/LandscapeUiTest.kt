@@ -251,8 +251,9 @@ class LandscapeUiTest {
         compose.onNodeWithText("All Music").assertIsSelected()
         compose.onNodeWithText("Evening playlist").assertDoesNotExist()
         compose.onNodeWithText("Favorites").performClick()
-        compose.runOnIdle { assertEquals("folder", model.library.selectedId) }
-        compose.onNodeWithText("Favorites").assertIsSelected()
+        compose.runOnIdle { assertEquals(null, model.library.selectedId) }
+        compose.onNodeWithText("All Music").assertIsSelected()
+        compose.onNodeWithText("Favorites").assertIsNotSelected()
         compose.onNodeWithContentDescription("Collapse Favorites").assertIsDisplayed()
         compose.onNodeWithText("Evening playlist").performClick()
         compose.runOnIdle { assertEquals("playlist", model.library.selectedId) }
