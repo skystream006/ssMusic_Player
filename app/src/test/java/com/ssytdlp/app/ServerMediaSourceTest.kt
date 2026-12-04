@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Looper
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.datasource.DataSource
@@ -215,7 +216,10 @@ class ServerMediaSourceTest {
                 output.set(null)
                 player.seekToDefaultPosition(index)
                 player.prepare()
-                waitUntil { output.get() != null || player.playerError != null }
+                waitUntil {
+                    player.playerError != null ||
+                        output.get() != null && player.playbackState == Player.STATE_READY
+                }
                 assertNull("Failed to render ${track.name}", player.playerError)
                 assertNotNull("No photo output for ${track.name}", output.get())
                 assertEquals(10_000L, player.duration)
