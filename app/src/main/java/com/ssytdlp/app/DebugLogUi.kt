@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -33,14 +34,18 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+internal val LocalDebugLogIoDispatcher = staticCompositionLocalOf { Dispatchers.IO }
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
 fun DebugLogSettings() {
     val context = LocalContext.current
+    val io = LocalDebugLogIoDispatcher.current
     val scope = rememberCoroutineScope()
     val enabled by DebugLog.enabled.collectAsState()
     val mode by DebugLog.mode.collectAsState()
@@ -48,13 +53,13 @@ fun DebugLogSettings() {
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var choosingMode by remember { mutableStateOf(false) }
-    LaunchedEffect(context) { withContext(Dispatchers.IO) { DebugLog.initialize(context) } }
+    LaunchedEffect(context, io) { withContext(io) { DebugLog.initialize(context) } }
 
     fun enableLogging(selected: DebugLogMode) {
         choosingMode = false
         busy = true
         scope.launch {
-            val saved = withContext(Dispatchers.IO) { DebugLog.setEnabled(true, selected) }
+            val saved = withContext(io) { DebugLog.setEnabled(true, selected) }
             message = if (saved) null else "Could not save the logging preference."
             busy = false
         }
@@ -67,7 +72,7 @@ fun DebugLogSettings() {
                 if (value) choosingMode = true else {
                     busy = true
                     scope.launch {
-                        val saved = withContext(Dispatchers.IO) { DebugLog.setEnabled(false) }
+                        val saved = withContext(io) { DebugLog.setEnabled(false) }
                         message = if (saved) null else "Could not save the logging preference."
                         busy = false
                     }
@@ -85,7 +90,7 @@ fun DebugLogSettings() {
             TextButton(enabled = !busy, onClick = {
                 busy = true
                 scope.launch {
-                    val text = withContext(Dispatchers.IO) { DebugLog.read() }
+                    val text = withContext(io) { DebugLog.read() }
                     message = shareDebugSnapshot(context, text)
                     busy = false
                 }
@@ -93,7 +98,7 @@ fun DebugLogSettings() {
             TextButton(enabled = !busy, onClick = {
                 busy = true
                 scope.launch {
-                    message = clearDebugLog()
+                    message = clearDebugLog(io)
                     busy = false
                 }
             }) { Text("Clear logs") }
@@ -127,12 +132,13 @@ internal fun DebugLogToolbarButton() {
 @Composable
 private fun DebugLogDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
+    val io = LocalDebugLogIoDispatcher.current
     val scope = rememberCoroutineScope()
     var log by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(true) }
     var message by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) {
-        log = withContext(Dispatchers.IO) { DebugLog.read() }
+    LaunchedEffect(io) {
+        log = withContext(io) { DebugLog.read() }
         busy = false
     }
     AlertDialog(
@@ -143,7 +149,7 @@ private fun DebugLogDialog(onDismiss: () -> Unit) {
                     TextButton(enabled = !busy, onClick = {
                         busy = true
                         scope.launch {
-                            message = clearDebugLog { log = "" }
+                            message = clearDebugLog(io) { log = "" }
                             busy = false
                         }
                     }) { Text("Clear log") }
@@ -164,7 +170,7 @@ private fun DebugLogDialog(onDismiss: () -> Unit) {
                 TextButton(enabled = !busy, onClick = {
                     busy = true
                     scope.launch {
-                        log = withContext(Dispatchers.IO) { DebugLog.read() }
+                        log = withContext(io) { DebugLog.read() }
                         message = null
                         busy = false
                     }
@@ -176,8 +182,8 @@ private fun DebugLogDialog(onDismiss: () -> Unit) {
         )
 }
 
-private suspend fun clearDebugLog(onCleared: () -> Unit = {}): String {
-    if (!withContext(Dispatchers.IO) { DebugLog.clear() }) return "Could not clear debug logs."
+private suspend fun clearDebugLog(io: CoroutineDispatcher, onCleared: () -> Unit = {}): String {
+    if (!withContext(io) { DebugLog.clear() }) return "Could not clear debug logs."
     onCleared()
     return "Debug logs cleared."
 }

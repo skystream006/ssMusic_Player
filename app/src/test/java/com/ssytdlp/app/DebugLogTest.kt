@@ -3,17 +3,19 @@ package com.ssytdlp.app
 import android.app.Application
 import android.content.Context
 import android.content.Intent
-import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -21,7 +23,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 
@@ -77,12 +78,11 @@ class DebugLogTest {
             compose.onNodeWithText("Debug logging").performClick()
             compose.onNodeWithContentDescription("Debug logging").performClick()
             compose.onNodeWithText("Reactive").performClick()
-            compose.waitUntil { DebugLog.enabled.value }
+            compose.onNodeWithContentDescription("Debug logging").assertIsOn()
             assertEquals(DebugLogMode.REACTIVE, DebugLog.mode.value)
             compose.onNodeWithContentDescription("Debug logging").performClick()
-            compose.waitUntil { !DebugLog.enabled.value }
+            compose.onNodeWithContentDescription("Debug logging").assertIsOff()
             compose.onNodeWithText("View logs").assertIsDisplayed().assertIsEnabled().performClick()
-            waitForLogText("LOGGING_ENABLED", substring = true)
             compose.onNodeWithText("Refresh").assertIsDisplayed()
             compose.onNodeWithText("Share snapshot").assertIsDisplayed()
             compose.onNodeWithText("LOGGING_ENABLED", substring = true).assertIsDisplayed()
@@ -97,10 +97,9 @@ class DebugLogTest {
             compose.onNodeWithText("Debug logging").performClick()
             compose.onNodeWithContentDescription("Debug logging").assertIsOff()
             compose.onNodeWithText("View logs").assertIsDisplayed().assertIsEnabled().performClick()
-            waitForLogText("LOGGING_ENABLED", substring = true)
             compose.onNodeWithText("LOGGING_ENABLED", substring = true).assertIsDisplayed()
             compose.onNodeWithText("Clear log").assertIsEnabled().performClick()
-            waitForLogText("No debug logs saved.")
+            compose.onNodeWithText("No debug logs saved.").assertIsDisplayed()
             assertEquals("", DebugLog.read())
             compose.onNodeWithText("Close").performClick()
             compose.onNodeWithText("Debug logging").performClick()
@@ -121,7 +120,7 @@ class DebugLogTest {
         }
 
         @Test fun libraryToolbarLogButtonTracksBothLoggingModesAndOpensRefreshableLogs() {
-            compose.setContent {
+            showLogContent {
                 MusicTheme { LibraryTopBar(LibraryState(), true, {}, {}, {}, {}) }
             }
             compose.onNodeWithContentDescription("View debug log").assertDoesNotExist()
@@ -132,18 +131,18 @@ class DebugLogTest {
                 }
                 compose.onNodeWithContentDescription("View debug log").assertIsDisplayed().performClick()
                 compose.onNodeWithText("Debug log").assertIsDisplayed()
-                waitForLogText("LOGGING_ENABLED", substring = true)
+                compose.onNodeWithText("LOGGING_ENABLED", substring = true).assertIsDisplayed()
                 compose.onNodeWithText("Share snapshot").assertIsDisplayed().assertIsEnabled()
                 compose.onNodeWithText("Clear log").assertIsDisplayed().assertIsEnabled().performClick()
-                waitForLogText("No debug logs saved.")
+                compose.onNodeWithText("No debug logs saved.").assertIsDisplayed()
                 compose.onNodeWithText("LOGGING_ENABLED", substring = true).assertDoesNotExist()
                 assertEquals("", DebugLog.read())
                 assertTrue(DebugLog.enabled.value)
                 assertEquals(mode, DebugLog.mode.value)
                 DebugLog.event(DebugEvent.APP_STARTED)
-                compose.waitUntil(5_000) { DebugLog.read().contains("APP_STARTED") }
-                compose.onNodeWithText("Refresh").performClick()
-                waitForLogText("APP_STARTED", substring = true)
+                ReflectionHelpers.getField<ThreadPoolExecutor>(DebugLog, "writer").submit {}.get(5, TimeUnit.SECONDS)
+                compose.onNodeWithText("Refresh").assertIsEnabled().performClick()
+                compose.onNodeWithText("APP_STARTED", substring = true).assertIsDisplayed()
                 compose.onNodeWithText("Close").performClick()
                 compose.onNodeWithText("Debug log").assertDoesNotExist()
                 compose.runOnIdle { assertTrue(DebugLog.setEnabled(false)) }
@@ -153,15 +152,15 @@ class DebugLogTest {
 
         @Test fun failedClearReportsTheErrorAndKeepsTheDisplayedSnapshot() {
             assertTrue(DebugLog.setEnabled(true))
-            compose.setContent { MaterialTheme { DebugLogToolbarButton() } }
+            showLogContent { MaterialTheme { DebugLogToolbarButton() } }
             compose.onNodeWithContentDescription("View debug log").performClick()
-            waitForLogText("LOGGING_ENABLED", substring = true)
+            compose.onNodeWithText("LOGGING_ENABLED", substring = true).assertIsDisplayed()
             val context = ApplicationProvider.getApplicationContext<Context>()
             val remainingFile = File(context.noBackupFilesDir, "debug_logs").resolve("unmanaged")
             assertTrue(remainingFile.createNewFile())
             try {
                 compose.onNodeWithText("Clear log").performClick()
-                waitForLogText("Could not clear debug logs.")
+                compose.onNodeWithText("Could not clear debug logs.").assertIsDisplayed()
                 compose.onNodeWithText("LOGGING_ENABLED", substring = true).assertIsDisplayed()
                 compose.onNodeWithText("Clear log").assertIsEnabled()
             } finally { remainingFile.delete() }
@@ -169,7 +168,7 @@ class DebugLogTest {
 
         @Test fun settingsAndJobsToolbarOpensLogWithoutNavigatingAndHidesItWhenDisabled() {
             compose.runOnIdle { assertTrue(DebugLog.setEnabled(true)) }
-            compose.setContent { MusicTheme { MusicTopBar("Alex", true, {}, {}) } }
+            showLogContent { MusicTheme { MusicTopBar("Alex", true, {}, {}) } }
             compose.onNodeWithContentDescription("View debug log").performClick()
             compose.onNodeWithText("Debug log").assertIsDisplayed()
             compose.runOnIdle { assertTrue(DebugLog.setEnabled(false)) }
@@ -182,14 +181,13 @@ class DebugLogTest {
         }
 
         private fun showSettings() {
-            compose.setContent { MaterialTheme { DebugLogSettings() } }
+            showLogContent { MaterialTheme { DebugLogSettings() } }
         }
 
-        private fun waitForLogText(text: String, substring: Boolean = false) {
-            compose.waitUntil(5_000) {
-                shadowOf(Looper.getMainLooper()).idle()
-                Snapshot.sendApplyNotifications()
-                compose.onAllNodesWithText(text, substring = substring).fetchSemanticsNodes().isNotEmpty()
+        private fun showLogContent(content: @Composable () -> Unit) {
+            compose.setContent {
+                // Keep fixture file operations on the test call stack so Compose observes their completion.
+                CompositionLocalProvider(LocalDebugLogIoDispatcher provides Dispatchers.Unconfined, content = content)
             }
         }
     }
