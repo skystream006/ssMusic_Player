@@ -13,6 +13,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -31,6 +32,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
@@ -38,7 +40,10 @@ import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.ssytdlp.app.core.Account
+import com.ssytdlp.app.core.LinkedVideo
 import com.ssytdlp.app.core.Session
+import com.ssytdlp.app.core.SongMetadata
+import com.ssytdlp.app.core.SongVideo
 import com.ssytdlp.app.core.Track
 import com.ssytdlp.app.core.User
 import java.io.ByteArrayOutputStream
@@ -91,6 +96,13 @@ class SongVideoPlayerTest {
 
     private fun lease() = cache.acquire(account, api.playbackCalls(account)).also { leases.add(it) }
 
+    private fun png(): ByteArray {
+        val bitmap = Bitmap.createBitmap(32, 16, Bitmap.Config.ARGB_8888)
+        return try {
+            ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        } finally { bitmap.recycle() }
+    }
+
     @Test fun linkedVideoFailureLogsHttpStatusAndUnderlyingCauseWithoutStreamDetails() {
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
         DebugLog.initialize(compose.activity)
@@ -101,8 +113,8 @@ class SongVideoPlayerTest {
             assertTrue(DebugLog.clear())
             compose.setContent {
                 MaterialTheme {
-                    SongVideoPlayer(PlaybackState(track = track), api, account, stream, null, cache,
-                        Modifier.size(300.dp))
+                    PlayerMediaSurface(null, PlaybackState(track = track), Modifier.size(300.dp),
+                        linkedStream = stream, api = api, account = account, cache = cache)
                 }
             }
             compose.waitUntil(10_000) {
@@ -165,11 +177,74 @@ class SongVideoPlayerTest {
         compose.onNodeWithContentDescription("Expand photo to full screen").assertIsDisplayed()
     }
 
+    @Test fun fullscreenAlbumArtFollowsAMixedQueueInTheSameWindow() {
+        val song = track.copy(title = "With cover")
+        val photo = Track("source", "photo.png", mediaType = "image", streamUrl = "/api/stream/photo.png")
+        val video = Track("source", "film.mp4", mediaType = "video", streamUrl = "/api/stream/film.mp4")
+        val noCover = track.copy(name = "other.mp3", title = "No cover", streamUrl = "/api/stream/other.mp3")
+        val queue = listOf(song, photo, video, noCover)
+        val bytes = png()
+        val metadata = SongMetadata(artwork = "data:image/png;base64,${java.util.Base64.getEncoder().encodeToString(bytes)}")
+        val mediaApi = ServerApi({ account }, {}, OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("Photo").body(bytes.toResponseBody()).build()
+        }.build())
+        var state by mutableStateOf(PlaybackState(connected = true, track = song, queue = queue))
+        val player = compose.runOnIdle {
+            ExoPlayer.Builder(compose.activity).build().apply {
+                setMediaItems(queue.map { it.toMediaItem(mediaApi) })
+                addListener(object : Player.Listener {
+                    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                        state = state.copy(track = mediaItem?.asTrack(), index = currentMediaItemIndex)
+                    }
+                })
+            }
+        }
+        try {
+            compose.setContent {
+                MaterialTheme {
+                    PlayerArtwork(state, metadata.takeIf { state.track == song }, Modifier.size(300.dp),
+                        controller = player, api = mediaApi, account = account, audioCache = cache)
+                }
+            }
+            compose.onNodeWithContentDescription("Expand album art to full screen").performClick()
+            val dialog = compose.runOnIdle { ShadowDialog.getLatestDialog() }
+            fun assertFullscreen(description: String) {
+                compose.onNodeWithTag("fullscreen-video").assertIsDisplayed().assert(hasContentDescription(description))
+                compose.runOnIdle { assertSame(dialog, ShadowDialog.getLatestDialog()); assertTrue(dialog.isShowing) }
+            }
+            assertFullscreen("Album art for With cover")
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(hasContentDescription("Album artwork")).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithContentDescription("Zoom in album art").performClick()
+            compose.onNodeWithContentDescription("Next track").performClick()
+            assertFullscreen("Photo for photo")
+            compose.onNodeWithContentDescription("Zoom out photo").assertIsNotEnabled()
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(androidx.compose.ui.test.hasTestTag("player-photo")).fetchSemanticsNodes().isNotEmpty()
+            }
+            // A transition from outside the fullscreen controls follows the same current item.
+            compose.runOnIdle { player.seekToNextMediaItem() }
+            assertFullscreen("Video for film")
+            compose.runOnIdle { assertSame(player, fullscreenPlayerView().player) }
+            compose.onNodeWithContentDescription("Next track").performClick()
+            assertFullscreen("Album art for No cover")
+            compose.onNodeWithContentDescription("Album artwork unavailable").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Previous track").performClick()
+            assertFullscreen("Video for film")
+            compose.runOnUiThread { dialog.onBackPressed() }
+            compose.onNodeWithTag("fullscreen-video").assertDoesNotExist()
+            compose.onNodeWithContentDescription("Expand video to full screen").assertIsDisplayed()
+            compose.runOnIdle {
+                assertTrue(player.matchesQueue(queue))
+                assertEquals(video, player.currentMediaItem?.asTrack())
+            }
+        } finally { compose.runOnUiThread { player.release() } }
+    }
+
     @Test fun photosLoadIntoThePhoneUiWithoutAnExoPlayerImageOutputAndClearOnTrackChanges() {
-        val bitmap = Bitmap.createBitmap(32, 16, Bitmap.Config.ARGB_8888)
-        val bytes = try {
-            ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
-        } finally { bitmap.recycle() }
+        val bytes = png()
         val api = ServerApi({ account }, {}, OkHttpClient.Builder().addInterceptor { chain ->
             val found = chain.request().url.encodedPath.endsWith("holiday.png")
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
@@ -272,8 +347,8 @@ class SongVideoPlayerTest {
         compose.setContent {
             CompositionLocalProvider(LocalLifecycleOwner provides owner) {
                 MaterialTheme {
-                    if (visible) SongVideoPlayer(PlaybackState(track = track), api, currentAccount, stream, null, cache,
-                        Modifier.size(300.dp, 180.dp))
+                    if (visible) PlayerMediaSurface(null, PlaybackState(track = track), Modifier.size(300.dp, 180.dp),
+                        linkedStream = stream, api = api, account = currentAccount, cache = cache)
                 }
             }
         }
@@ -304,8 +379,8 @@ class SongVideoPlayerTest {
         compose.setContent {
             CompositionLocalProvider(LocalLifecycleOwner provides owner) {
                 MaterialTheme {
-                    SongVideoPlayer(PlaybackState(track = track, position = 12_345), api, currentAccount,
-                        stream, null, cache, Modifier.size(300.dp, 180.dp))
+                    PlayerMediaSurface(null, PlaybackState(track = track, position = 12_345), Modifier.size(300.dp, 180.dp),
+                        linkedStream = stream, api = api, account = currentAccount, cache = cache)
                 }
             }
         }
@@ -405,7 +480,7 @@ class SongVideoPlayerTest {
         }
         try {
             compose.setContent {
-                MaterialTheme { VideoPlayerSurface(video, state.value, Modifier.size(300.dp, 180.dp)) }
+                MaterialTheme { PlayerArtwork(state.value, null, Modifier.size(300.dp, 180.dp), controller = video) }
             }
             compose.onNodeWithTag("fullscreen-video-controls").assertDoesNotExist()
             compose.onNodeWithContentDescription("Expand video to full screen").performClick()
@@ -433,7 +508,12 @@ class SongVideoPlayerTest {
                 video.repeatMode = Player.REPEAT_MODE_OFF
             }
             compose.onNodeWithContentDescription("Next track").performClick()
-            compose.runOnIdle { assertEquals(1, video.currentMediaItemIndex) }
+            compose.runOnIdle {
+                assertEquals(1, video.currentMediaItemIndex)
+                state.value = state.value.copy(track = video.currentMediaItem!!.asTrack(), index = video.currentMediaItemIndex)
+            }
+            compose.onNodeWithContentDescription("Zoom out video").assertIsNotEnabled()
+            compose.onNodeWithTag("fullscreen-video").assert(hasContentDescription("Video for next"))
             compose.onNodeWithContentDescription("Previous track").performClick()
             compose.runOnIdle {
                 assertEquals(0, video.currentMediaItemIndex)
@@ -458,10 +538,16 @@ class SongVideoPlayerTest {
         }
         try {
             compose.setContent {
-                MaterialTheme { SongVideoPlayer(state.value, api, account, stream, audio, cache, Modifier.size(300.dp, 180.dp)) }
+                MaterialTheme {
+                    PlayerArtwork(state.value, null, Modifier.size(300.dp, 180.dp), controller = audio,
+                        display = PlayerDisplay.VIDEO, songVideo = if (state.value.track == track)
+                            SongVideo("source", LinkedVideo("source", "completed", streamUrl = stream))
+                        else SongVideo(null, null), api = api, account = account, audioCache = cache)
+                }
             }
             val video = compose.runOnIdle { playerView().player as ExoPlayer }
             compose.onNodeWithContentDescription("Expand video to full screen").performClick()
+            val dialog = compose.runOnIdle { ShadowDialog.getLatestDialog() }
             compose.onNodeWithTag("fullscreen-video-controls").assertIsDisplayed()
             compose.onNodeWithContentDescription("Play").performClick()
             compose.runOnIdle {
@@ -484,11 +570,12 @@ class SongVideoPlayerTest {
                 assertEquals(1, audio.currentMediaItemIndex)
                 assertEquals(2, audio.mediaItemCount)
                 assertEquals(1, video.mediaItemCount)
-                assertSame(video, fullscreenPlayerView().player)
-                assertFalse(video.isReleased)
+                state.value = state.value.copy(track = audio.currentMediaItem!!.asTrack(), index = audio.currentMediaItemIndex)
             }
-            compose.onNodeWithContentDescription("Exit full screen video").performClick()
-            compose.runOnIdle { assertSame(video, playerView().player) }
+            compose.onNodeWithTag("fullscreen-video").assert(hasContentDescription("Album art for next"))
+            compose.runOnIdle { assertSame(dialog, ShadowDialog.getLatestDialog()); assertTrue(video.isReleased) }
+            compose.onNodeWithContentDescription("Exit full screen album art").performClick()
+            compose.onNodeWithContentDescription("Expand album art to full screen").assertIsDisplayed()
         } finally { compose.runOnUiThread { audio.release() } }
     }
 
@@ -505,7 +592,7 @@ class SongVideoPlayerTest {
         try {
             compose.setContent {
                 MaterialTheme {
-                    VideoPlayerSurface(video, PlaybackState(track = videoTrack), Modifier.size(300.dp, 180.dp))
+                    PlayerMediaSurface(video, PlaybackState(track = videoTrack), Modifier.size(300.dp, 180.dp))
                 }
             }
             compose.onNodeWithContentDescription("Expand video to full screen").performClick()
@@ -596,8 +683,8 @@ class SongVideoPlayerTest {
         var visible by mutableStateOf(true)
         compose.setContent {
             MaterialTheme {
-                if (visible) SongVideoPlayer(PlaybackState(track = track, playing = true), videoApi, account,
-                    stream, null, cache, Modifier.size(300.dp, 180.dp))
+                if (visible) PlayerMediaSurface(null, PlaybackState(track = track, playing = true), Modifier.size(300.dp, 180.dp),
+                    linkedStream = stream, api = videoApi, account = account, cache = cache)
             }
         }
         compose.waitUntil(10_000) { runBlocking { cache.usedBytes() } == bytes.size.toLong() }

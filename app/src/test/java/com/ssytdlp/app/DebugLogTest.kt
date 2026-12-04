@@ -23,6 +23,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -47,6 +48,8 @@ class DebugLogTest {
 
         @Before fun setup() {
             previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+            // Robolectric gives each test its own files directory, unlike the process-wide logger.
+            ReflectionHelpers.setField(DebugLog, "store", null)
             DebugLog.initialize(ApplicationProvider.getApplicationContext())
             DebugLog.setEnabled(false)
             DebugLog.clear()
@@ -54,6 +57,7 @@ class DebugLogTest {
 
         @After fun teardown() {
             DebugLog.setEnabled(false)
+            ReflectionHelpers.setField(DebugLog, "store", null)
             Thread.setDefaultUncaughtExceptionHandler(previousHandler)
         }
 
@@ -78,7 +82,7 @@ class DebugLogTest {
             compose.onNodeWithContentDescription("Debug logging").performClick()
             compose.waitUntil { !DebugLog.enabled.value }
             compose.onNodeWithText("View logs").assertIsDisplayed().assertIsEnabled().performClick()
-            waitForLogDialog()
+            waitForLogText("LOGGING_ENABLED", substring = true)
             compose.onNodeWithText("Refresh").assertIsDisplayed()
             compose.onNodeWithText("Share snapshot").assertIsDisplayed()
             compose.onNodeWithText("LOGGING_ENABLED", substring = true).assertIsDisplayed()
@@ -93,8 +97,11 @@ class DebugLogTest {
             compose.onNodeWithText("Debug logging").performClick()
             compose.onNodeWithContentDescription("Debug logging").assertIsOff()
             compose.onNodeWithText("View logs").assertIsDisplayed().assertIsEnabled().performClick()
-            waitForLogDialog()
+            waitForLogText("LOGGING_ENABLED", substring = true)
             compose.onNodeWithText("LOGGING_ENABLED", substring = true).assertIsDisplayed()
+            compose.onNodeWithText("Clear log").assertIsEnabled().performClick()
+            waitForLogText("No debug logs saved.")
+            assertEquals("", DebugLog.read())
             compose.onNodeWithText("Close").performClick()
             compose.onNodeWithText("Debug logging").performClick()
             compose.onNodeWithText("View logs").assertDoesNotExist()
@@ -125,25 +132,39 @@ class DebugLogTest {
                 }
                 compose.onNodeWithContentDescription("View debug log").assertIsDisplayed().performClick()
                 compose.onNodeWithText("Debug log").assertIsDisplayed()
-                compose.waitUntil(5_000) {
-                    shadowOf(Looper.getMainLooper()).idle()
-                    Snapshot.sendApplyNotifications()
-                    compose.onAllNodesWithText("LOGGING_ENABLED", substring = true)
-                        .fetchSemanticsNodes().isNotEmpty()
-                }
+                waitForLogText("LOGGING_ENABLED", substring = true)
                 compose.onNodeWithText("Share snapshot").assertIsDisplayed().assertIsEnabled()
-                compose.runOnIdle { assertTrue(DebugLog.clear()) }
+                compose.onNodeWithText("Clear log").assertIsDisplayed().assertIsEnabled().performClick()
+                waitForLogText("No debug logs saved.")
+                compose.onNodeWithText("LOGGING_ENABLED", substring = true).assertDoesNotExist()
+                assertEquals("", DebugLog.read())
+                assertTrue(DebugLog.enabled.value)
+                assertEquals(mode, DebugLog.mode.value)
+                DebugLog.event(DebugEvent.APP_STARTED)
+                compose.waitUntil(5_000) { DebugLog.read().contains("APP_STARTED") }
                 compose.onNodeWithText("Refresh").performClick()
-                compose.waitUntil(5_000) {
-                    shadowOf(Looper.getMainLooper()).idle()
-                    Snapshot.sendApplyNotifications()
-                    compose.onAllNodesWithText("No debug logs saved.").fetchSemanticsNodes().isNotEmpty()
-                }
+                waitForLogText("APP_STARTED", substring = true)
                 compose.onNodeWithText("Close").performClick()
                 compose.onNodeWithText("Debug log").assertDoesNotExist()
                 compose.runOnIdle { assertTrue(DebugLog.setEnabled(false)) }
                 compose.onNodeWithContentDescription("View debug log").assertDoesNotExist()
             }
+        }
+
+        @Test fun failedClearReportsTheErrorAndKeepsTheDisplayedSnapshot() {
+            assertTrue(DebugLog.setEnabled(true))
+            compose.setContent { MaterialTheme { DebugLogToolbarButton() } }
+            compose.onNodeWithContentDescription("View debug log").performClick()
+            waitForLogText("LOGGING_ENABLED", substring = true)
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val remainingFile = File(context.noBackupFilesDir, "debug_logs").resolve("unmanaged")
+            assertTrue(remainingFile.createNewFile())
+            try {
+                compose.onNodeWithText("Clear log").performClick()
+                waitForLogText("Could not clear debug logs.")
+                compose.onNodeWithText("LOGGING_ENABLED", substring = true).assertIsDisplayed()
+                compose.onNodeWithText("Clear log").assertIsEnabled()
+            } finally { remainingFile.delete() }
         }
 
         @Test fun settingsAndJobsToolbarOpensLogWithoutNavigatingAndHidesItWhenDisabled() {
@@ -164,11 +185,11 @@ class DebugLogTest {
             compose.setContent { MaterialTheme { DebugLogSettings() } }
         }
 
-        private fun waitForLogDialog() {
+        private fun waitForLogText(text: String, substring: Boolean = false) {
             compose.waitUntil(5_000) {
                 shadowOf(Looper.getMainLooper()).idle()
                 Snapshot.sendApplyNotifications()
-                compose.onAllNodesWithText("Refresh").fetchSemanticsNodes().isNotEmpty()
+                compose.onAllNodesWithText(text, substring = substring).fetchSemanticsNodes().isNotEmpty()
             }
         }
     }

@@ -1,5 +1,6 @@
 package com.ssytdlp.app
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
@@ -11,11 +12,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
-import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSourceInputStream
 import androidx.media3.datasource.DataSpec
@@ -30,10 +32,10 @@ import okio.source
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
-internal fun PhotoPlayer(state: PlaybackState, api: ServerApi?, account: Account?, cache: AudioCache?,
-    controller: Player?, modifier: Modifier = Modifier) {
+internal fun rememberPhotoFrame(state: PlaybackState, api: ServerApi?, account: Account?,
+    cache: AudioCache?): MediaFrame {
     val stream = state.track?.streamUrl
-    key(api, account?.origin, account?.user?.id, account?.session, state.track?.key, stream, cache) {
+    return key(api, account?.origin, account?.user?.id, account?.session, state.track?.key, stream, cache) {
         var image by remember { mutableStateOf<ImageBitmap?>(null) }
         var error by remember { mutableStateOf<String?>(null) }
         var attempt by remember { mutableIntStateOf(0) }
@@ -72,7 +74,11 @@ internal fun PhotoPlayer(state: PlaybackState, api: ServerApi?, account: Account
             }
         }
         // MediaController forwards video surfaces, but not ExoPlayer's ImageOutput callbacks.
-        VideoPlayerSurface(null, state, modifier, controls = controller, image = image) {
+        val frame: MediaFrame = { _, zoom ->
+            image?.let {
+                Image(it, null, Modifier.matchParentSize().testTag("player-photo").mediaZoom(zoom),
+                    contentScale = ContentScale.Fit)
+            }
             when {
                 !available -> Text("Sign in to view this photo.", color = androidx.compose.ui.graphics.Color.White)
                 error != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -82,5 +88,6 @@ internal fun PhotoPlayer(state: PlaybackState, api: ServerApi?, account: Account
                 image == null && resumed -> CircularProgressIndicator(Modifier.size(32.dp))
             }
         }
+        frame
     }
 }
