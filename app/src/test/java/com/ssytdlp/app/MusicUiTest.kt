@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -34,6 +35,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.core.app.ApplicationProvider
 import androidx.core.view.drawToBitmap
 import androidx.media3.common.Player
@@ -997,10 +999,69 @@ class MusicUiTest {
             state.value = state.value.copy(duration = 234_000)
         }
         compose.onNodeWithContentDescription("Playback position").assertIsEnabled()
+        compose.runOnIdle { state.value = state.value.copy(isSeekable = false) }
+        compose.onNodeWithContentDescription("Playback position").assertIsNotEnabled().assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Seeking unavailable"))
         compose.runOnIdle { state.value = PlaybackState() }
         compose.onNodeWithContentDescription("Playback position").assertDoesNotExist()
         compose.onNodeWithContentDescription("Shuffle").assertDoesNotExist()
         compose.onNodeWithContentDescription("Repeat: off").assertDoesNotExist()
+    }
+
+    @Test fun seekBarsShadeThePublishedRangeOnTheTrackWithoutSeekingIntoUnpublishedVideo() {
+        val video = Track("job", "movie.mkv", mediaType = "video")
+        val state = mutableStateOf(PlaybackState(track = video, position = 12_000, duration = 30_000,
+            videoPreparation = VideoPreparation.GROWING, sourceDurationMs = 120_000))
+        val direction = mutableStateOf(LayoutDirection.Ltr)
+        val seeks = mutableListOf<Long>()
+        lateinit var colors: ColorScheme
+        compose.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides direction.value) {
+                MusicTheme {
+                    colors = MaterialTheme.colorScheme
+                    Column {
+                        MiniPlayer(state.value, null, {}, {}, {}, seeks::add)
+                        PlayerTransport(state.value, seeks::add, {}, {}, {}, {}, {})
+                    }
+                }
+            }
+        }
+        val sliders = compose.onAllNodesWithContentDescription("Playback position")
+        fun assertRail(vararg samples: Pair<Float, Color>) {
+            val bounds = sliders.fetchSemanticsNodes().map { it.boundsInRoot }
+            assertEquals(2, bounds.size)
+            compose.runOnIdle {
+                val bitmap = compose.activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0).drawToBitmap()
+                try {
+                    bounds.forEach { rect ->
+                        samples.forEach { (fraction, color) ->
+                            val x = rect.left + rect.width * if (direction.value == LayoutDirection.Ltr) fraction else 1f - fraction
+                            assertEquals("Rail color at $fraction", color.toArgb(), bitmap.getPixel(x.roundToInt(), rect.center.y.roundToInt()))
+                        }
+                    }
+                } finally { bitmap.recycle() }
+            }
+        }
+        sliders.assertCountEquals(2)
+        assertRail(0.05f to colors.primary, 0.18f to colors.onSurfaceVariant, 0.4f to colors.surfaceContainerHighest)
+        assertEquals(30_000f, sliders[0].fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].range.endInclusive, 0f)
+        sliders[0].performSemanticsAction(SemanticsActions.SetProgress) { it(90_000f) }
+        sliders[1].performTouchInput { click(Offset(width * 0.85f, centerY)) }
+        compose.runOnIdle {
+            assertEquals(listOf(30_000L, 30_000L), seeks)
+            state.value = state.value.copy(duration = 60_000)
+            direction.value = LayoutDirection.Rtl
+        }
+        assertRail(0.05f to colors.primary, 0.4f to colors.onSurfaceVariant, 0.8f to colors.surfaceContainerHighest)
+        sliders[1].performSemanticsAction(SemanticsActions.SetProgress) { it(55_000f) }
+        compose.runOnIdle {
+            assertEquals(55_000L, seeks.last())
+            state.value = state.value.copy(sourceDurationMs = null)
+        }
+        sliders[1].assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,
+            "0:12. Seekable: 0:00 to 1:00"))
+        assertRail(0.1f to colors.primary, 0.8f to colors.onSurfaceVariant)
+        compose.onAllNodesWithText("Seekable:", substring = true).assertCountEquals(0)
     }
 
     @Test

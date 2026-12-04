@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.view.TextureView
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
@@ -14,6 +15,9 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -53,6 +57,7 @@ import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.zip.ZipInputStream
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -529,6 +534,45 @@ class SongVideoPlayerTest {
             compose.onNodeWithTag("fullscreen-video-controls").assertDoesNotExist()
             compose.runOnIdle { assertSame(video, playerView().player); assertFalse(video.isReleased) }
         } finally { compose.runOnUiThread { video.release() } }
+    }
+
+    @Test fun linkedPictureReportsItsPublishedRangeOnTheSongSeekBarInBothViews() {
+        val segment = ZipInputStream(requireNotNull(javaClass.getResourceAsStream("/hls/black-event.zip"))).use {
+            checkNotNull(it.nextEntry)
+            it.readBytes()
+        }
+        val videoApi = ServerApi({ account }, {}, OkHttpClient.Builder().addInterceptor { chain ->
+            val body = if (chain.request().url.queryParameter("asset") == null)
+                ("#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-START:TIME-OFFSET=0\n#EXT-X-TARGETDURATION:4\n" +
+                    "#EXTINF:4,\n$stream&format=hls&asset=${"a".repeat(64)}%2F480p%2Fsegment-000000.ts\n")
+                    .toResponseBody("application/vnd.apple.mpegurl".toMediaType())
+            else segment.toResponseBody("video/mp2t".toMediaType())
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK").body(body).build()
+        }.build())
+        val song = track.copy(videoUrl = "source", linkedVideo = LinkedVideo("source", "completed", streamUrl = stream))
+        val state = PlaybackState(track = song, queue = listOf(song), duration = 120_000L)
+        val ready = mutableStateOf<Long?>(null)
+        val audio = compose.runOnIdle { ExoPlayer.Builder(compose.activity).build().apply { setMediaItem(song.toMediaItem(videoApi)) } }
+        try {
+            compose.setContent {
+                MaterialTheme {
+                    Column {
+                        PlayerArtwork(state, null, Modifier.size(300.dp, 200.dp), controller = audio, display = PlayerDisplay.VIDEO,
+                            api = videoApi, account = account, audioCache = cache, linkedVideoEnd = ready)
+                        PlayerTransport(state, audio::seekTo, {}, {}, {}, {}, {}, videoReadyEndMs = ready.value)
+                    }
+                }
+            }
+            compose.waitUntil(10_000) { compose.runOnIdle { ready.value == 4_000L } }
+            val position = hasContentDescription("Playback position")
+            val range = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,
+                "0:00. Seekable: 0:00 to 2:00. Video ready through 0:04")
+            compose.onNode(position).assert(range)
+            compose.onNodeWithContentDescription("Expand video to full screen").performClick()
+            compose.onNode(position and hasAnyAncestor(hasTestTag("fullscreen-video-controls"))).assert(range)
+                .performTouchInput { click(Offset(width * 0.75f, centerY)) }
+            compose.runOnIdle { assertTrue(audio.currentPosition in 80_000L..100_000L) }
+        } finally { compose.runOnUiThread { audio.release() } }
     }
 
     @Test fun linkedFullscreenControlsOperateTheAudioInsteadOfTheMutedVideo() {

@@ -16,6 +16,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewModelScope
 import androidx.media3.session.MediaSession.ControllerInfo
 import androidx.test.core.app.ApplicationProvider
@@ -54,6 +55,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.zip.ZipInputStream
 import javax.crypto.KeyGenerator
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.Dispatchers
@@ -144,37 +146,69 @@ class AccountRefreshTest {
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     @Test fun videoPreparationIsPublishedToControllersAndClearedWhenTheQueueChanges() {
-        server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse =
-                MockResponse().setResponseCode(202).setHeader("Content-Type", "application/json")
-                    .setBody("""{"status":"preparing"}""")
+        val published = AtomicBoolean()
+        val stream = "/api/stream/movie.avi"
+        val asset = "$stream?format=hls&asset=${"a".repeat(64)}%2F480p%2F"
+        val segment = ZipInputStream(requireNotNull(javaClass.getResourceAsStream("/hls/black-event.zip"))).use {
+            checkNotNull(it.nextEntry)
+            it.readBytes()
         }
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when {
+                !published.get() -> MockResponse().setResponseCode(202).setHeader("Content-Type", "application/json")
+                    .setHeader("X-Media-Duration", "125.75").setHeader("Retry-After", "2")
+                    .setBody("""{"status":"preparing"}""")
+                request.requestUrl!!.queryParameter("asset") == null -> MockResponse()
+                    .setHeader("Content-Type", "application/vnd.apple.mpegurl").setHeader("X-Media-Duration", "125.75")
+                    .setBody("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=100000\n${asset}index.m3u8\n")
+                request.requestUrl!!.queryParameter("asset")!!.endsWith(".m3u8") -> MockResponse()
+                    .setHeader("Content-Type", "application/vnd.apple.mpegurl")
+                    .setBody("#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-START:TIME-OFFSET=0\n" +
+                        "#EXT-X-TARGETDURATION:4\n#EXTINF:4,\n${asset}segment-000000.ts\n")
+                else -> MockResponse().setHeader("Content-Type", "video/mp2t").setBody(okio.Buffer().write(segment))
+            }
+        }
+        val connection = PlaybackConnection(context, application.api, compose.activity.lifecycleScope, MutableStateFlow(false))
         val service = Robolectric.buildService(PlaybackService::class.java)
         lateinit var session: androidx.media3.session.MediaLibraryService.MediaLibrarySession
-        val video = Track("job", "movie.avi", mediaType = "video", streamUrl = "/api/stream/movie.avi")
+        val video = Track("job", "movie.avi", mediaType = "video", streamUrl = stream)
         try {
             compose.runOnUiThread {
                 sessions.save(account)
                 service.create()
                 val host = ControllerInfo.createTestOnlyControllerInfo("car", 1, 2, 0, 0, true, Bundle.EMPTY)
                 session = service.get().onGetSession(host)!!
+                val component = android.content.ComponentName(context, PlaybackService::class.java)
+                shadowOf(application).setComponentNameAndServiceForBindService(component,
+                    service.get().onBind(Intent(androidx.media3.session.MediaLibraryService.SERVICE_INTERFACE)))
+                connection.connect()
+            }
+            waitFor { connection.state.value.connected }
+            compose.runOnIdle {
                 session.player.setMediaItem(video.toMediaItem(application.api))
                 session.player.prepare()
             }
-            waitFor {
-                session.sessionExtras.getString(VIDEO_PREPARATION_EXTRA) == VideoPreparation.TRANSCODING.name
-            }
+            waitFor { connection.state.value.videoPreparation == VideoPreparation.TRANSCODING }
             compose.runOnIdle {
                 assertEquals(video.key, session.sessionExtras.getString(VIDEO_PREPARATION_MEDIA_ID_EXTRA))
                 assertTrue(session.player.playbackState == androidx.media3.common.Player.STATE_BUFFERING)
+                assertEquals(125_750L, connection.state.value.seekBarDurationMs)
+                assertNull(connection.state.value.seekableEndMs)
+                published.set(true)
+            }
+            waitFor { connection.state.value.seekableEndMs == 4_000L }
+            compose.runOnIdle {
+                assertEquals(125_750L, connection.state.value.seekBarDurationMs)
                 session.player.stop()
                 session.player.setMediaItem(video.copy(name = "next.mp3", mediaType = "audio").toMediaItem(application.api))
             }
+            waitFor { connection.state.value.track?.name == "next.mp3" }
             compose.runOnIdle {
                 assertNull(session.sessionExtras.getString(VIDEO_PREPARATION_EXTRA))
+                assertNull(connection.state.value.sourceDurationMs)
             }
         } finally {
-            compose.runOnUiThread { service.destroy() }
+            compose.runOnUiThread { connection.disconnect(); service.destroy() }
         }
     }
 

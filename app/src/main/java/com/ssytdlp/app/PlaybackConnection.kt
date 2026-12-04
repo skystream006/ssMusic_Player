@@ -23,8 +23,16 @@ data class PlaybackState(
     val index: Int = 0, val playing: Boolean = false, val buffering: Boolean = false,
     val position: Long = 0, val duration: Long = 0, val shuffle: Boolean = false,
     val repeat: Int = Player.REPEAT_MODE_OFF, val error: String? = null,
-    val speed: Float = 1f, val videoPreparation: VideoPreparation? = null
-)
+    val speed: Float = 1f, val videoPreparation: VideoPreparation? = null,
+    val isSeekable: Boolean = duration > 0, val sourceDurationMs: Long? = null
+) {
+    // Media3 seek positions are relative to the current window, not the locally buffered portion.
+    internal val seekableEndMs: Long? get() = duration.takeIf { track != null && isSeekable && it > 0 }
+    internal val seekBarDurationMs: Long get() = maxOf(duration, sourceDurationMs ?: 0L)
+}
+
+private val Player.allowsPositionSeek: Boolean
+    get() = isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM) && isCurrentMediaItemSeekable
 
 class PlaybackConnection(
     private val context: Context,
@@ -77,7 +85,8 @@ class PlaybackConnection(
                 positionJob = scope.launch {
                     pollPlaybackPosition(uiResumed) {
                         controller?.let { player ->
-                            mutableState.value = mutableState.value.copy(position = player.currentPosition.coerceAtLeast(0), duration = player.duration.coerceAtLeast(0))
+                            mutableState.value = mutableState.value.copy(position = player.currentPosition.coerceAtLeast(0),
+                                duration = player.duration.coerceAtLeast(0), isSeekable = player.allowsPositionSeek)
                         }
                     }
                 }
@@ -155,18 +164,24 @@ class PlaybackConnection(
 
     private fun snapshot() {
         val player = controller ?: return
-        val track = player.currentMediaItem?.asTrack()
+        val item = player.currentMediaItem
+        val track = item?.asTrack()
+        val duration = player.duration.coerceAtLeast(0)
+        val growingVideo = track?.mediaType == "video" && player.hasGrowingVideoPlaylist
+        val preparation = player.sessionExtras.takeIf { item != null && it.getString(VIDEO_PREPARATION_MEDIA_ID_EXTRA) == item.mediaId }
         mutableState.value = PlaybackState(true, track,
             (0 until player.mediaItemCount).mapNotNull { player.getMediaItemAt(it).asTrack() },
             player.currentMediaItemIndex, player.isPlaying, player.playbackState == Player.STATE_BUFFERING,
-            player.currentPosition.coerceAtLeast(0), player.duration.coerceAtLeast(0), player.shuffleModeEnabled,
+            player.currentPosition.coerceAtLeast(0), duration, player.shuffleModeEnabled,
             player.repeatMode, if (player.playerError != null) mutableState.value.error else null,
             player.playbackParameters.speed,
-            player.sessionExtras.takeIf {
-                it.getString(VIDEO_PREPARATION_MEDIA_ID_EXTRA) == player.currentMediaItem?.mediaId
-            }?.getString(VIDEO_PREPARATION_EXTRA)?.let { phase ->
+            preparation?.getString(VIDEO_PREPARATION_EXTRA)?.let { phase ->
                 VideoPreparation.entries.firstOrNull { it.name == phase }
-            } ?: VideoPreparation.GROWING.takeIf { track?.mediaType == "video" && player.hasGrowingVideoPlaylist })
+            } ?: VideoPreparation.GROWING.takeIf { growingVideo },
+            isSeekable = player.allowsPositionSeek,
+            sourceDurationMs = if (track?.mediaType == "video" && player.playerError == null && (duration == 0L || growingVideo))
+                preparation?.getLong(VIDEO_SOURCE_DURATION_MS_EXTRA)?.takeIf { it > 0 } ?: item.mediaMetadata.durationMs
+                else null)
     }
 }
 
