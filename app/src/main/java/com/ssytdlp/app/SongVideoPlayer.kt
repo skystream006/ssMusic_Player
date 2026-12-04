@@ -132,7 +132,7 @@ internal fun synchronizeSongVideo(video: Player, state: PlaybackState, audio: Pl
 internal fun createSongVideoPlayer(context: Context, cache: AudioCache.Handle, api: ServerApi, account: Account,
     streamUrl: String, onPreparation: (VideoPreparation?) -> Unit = {}): ExoPlayer {
     val url = ServerResource.resolve(account.origin, streamUrl)
-    val sources = ServerMediaSourceFactory(cache.factory, api, account, onVideoPreparation = { _, phase -> onPreparation(phase) })
+    val sources = ServerMediaSourceFactory(cache.factory, api, account, onVideoPreparation = { _, phase, _ -> onPreparation(phase) })
     return ExoPlayer.Builder(context)
         .setMediaSourceFactory(sources)
         .build().apply {
@@ -156,7 +156,7 @@ internal fun createSongVideoPlayer(context: Context, cache: AudioCache.Handle, a
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 private fun rememberLinkedVideoFrame(state: PlaybackState, api: ServerApi?, account: Account?, streamUrl: String,
-    audio: Player?, cache: AudioCache): MediaFrame {
+    audio: Player?, cache: AudioCache, linkedVideoEnd: MutableState<Long?>): MediaFrame {
     if (api == null || account == null) {
         return { _, _ -> Text("Sign in to watch the song video.") }
     }
@@ -180,6 +180,7 @@ private fun rememberLinkedVideoFrame(state: PlaybackState, api: ServerApi?, acco
             buffering = true
             preparation = null
             growingDuration = C.TIME_UNSET
+            linkedVideoEnd.value = 0L
             val videoCache = cache.acquire(owner, api.playbackCalls(owner))
             val instance = try {
                 createSongVideoPlayer(context, videoCache, api, owner, streamUrl) { preparation = it }
@@ -200,6 +201,7 @@ private fun rememberLinkedVideoFrame(state: PlaybackState, api: ServerApi?, acco
             val videoListener = object : Player.Listener {
                 override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                     growingDuration = instance?.takeIf { it.hasGrowingVideoPlaylist }?.duration ?: C.TIME_UNSET
+                    linkedVideoEnd.value = instance?.takeIf { it.isCurrentMediaItemSeekable }?.duration?.coerceAtLeast(0L) ?: 0L
                     instance?.let { synchronizeSongVideo(it, latestState, audio) }
                 }
                 override fun onPlaybackStateChanged(playbackState: Int) {
@@ -210,6 +212,7 @@ private fun rememberLinkedVideoFrame(state: PlaybackState, api: ServerApi?, acco
                 override fun onPlayerError(failure: PlaybackException) {
                     DebugLog.event(DebugEvent.PLAYBACK_FAILURE, status = failure.errorCode, error = failure)
                     logVideoFailure(DebugEvent.VIDEO_PLAYBACK_FAILED, failure)
+                    linkedVideoEnd.value = 0L
                     error = "The song video could not be played. Song audio is unchanged."
                     instance?.pause()
                 }
@@ -229,6 +232,7 @@ private fun rememberLinkedVideoFrame(state: PlaybackState, api: ServerApi?, acco
             }
             onDispose {
                 DebugLog.verbose(DebugEvent.VIDEO_LINKED_STOPPED)
+                linkedVideoEnd.value = null
                 audio?.removeListener(audioListener)
                 instance?.removeListener(videoListener)
                 player = null
@@ -286,7 +290,8 @@ private fun BoxScope.VideoFrame(player: Player?, expanded: Boolean, zoom: VideoZ
 @Composable
 internal fun PlayerMediaSurface(controls: Player?, state: PlaybackState, modifier: Modifier = Modifier,
     artwork: String? = null, visualizerStyle: AudioVisualizerStyle? = null, linkedStream: String? = null,
-    api: ServerApi? = null, account: Account? = null, cache: AudioCache? = null) {
+    api: ServerApi? = null, account: Account? = null, cache: AudioCache? = null,
+    linkedVideoEnd: MutableState<Long?> = remember { mutableStateOf(null) }) {
     val track = state.track ?: return
     val media = when {
         track.mediaType == "image" -> "photo"
@@ -308,7 +313,7 @@ internal fun PlayerMediaSurface(controls: Player?, state: PlaybackState, modifie
             if (state.buffering && state.error == null)
                 VideoLoadingIndicator(state.videoPreparation?.label ?: "Buffering video...")
         }
-        linkedStream != null -> rememberLinkedVideoFrame(state, api, account, linkedStream, controls, requireNotNull(cache))
+        linkedStream != null -> rememberLinkedVideoFrame(state, api, account, linkedStream, controls, requireNotNull(cache), linkedVideoEnd)
         else -> { expanded, scale ->
             if (!expanded && visualizerStyle != null) key(track.key) {
                 PlaybackAudioVisualizer(state.playing && !state.buffering && state.error == null,
@@ -337,7 +342,8 @@ internal fun PlayerMediaSurface(controls: Player?, state: PlaybackState, modifie
                         }
                     }, controls::seekToNextMediaItem,
                         { controls.shuffleModeEnabled = !controls.shuffleModeEnabled },
-                        { controls.repeatMode = (controls.repeatMode + 1) % 3 }, compact = isLandscape())
+                        { controls.repeatMode = (controls.repeatMode + 1) % 3 }, compact = isLandscape(),
+                        videoReadyEndMs = linkedVideoEnd.value)
                 }
             }
         }

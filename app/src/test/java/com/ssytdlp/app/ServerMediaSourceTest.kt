@@ -84,14 +84,15 @@ class ServerMediaSourceTest {
 
     @After fun cleanup() { server.shutdown() }
 
-    private fun api(respond: (Request) -> Pair<Int, ResponseBody>): ServerApi {
+    private fun api(headers: MockResponse.(Request, Int) -> Unit = { _, _ -> },
+        respond: (Request) -> Pair<Int, ResponseBody>): ServerApi {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val value = Request.Builder().url(account.origin + request.path).headers(request.headers).build()
                 val (code, body) = respond(value)
                 return body.use {
                     MockResponse().setResponseCode(code).setHeader("Content-Type", body.contentType().toString())
-                        .setBody(Buffer().write(body.bytes()))
+                        .setBody(Buffer().write(body.bytes())).apply { headers(value, code) }
                 }
             }
         }
@@ -120,18 +121,23 @@ class ServerMediaSourceTest {
 
     @Test fun videosRequiringConversionWaitFor202AndOriginalResponsesBeforeUsingHls(): Unit = runBlocking {
         val calls = AtomicInteger()
-        val phases = mutableListOf<VideoPreparation?>()
-        val api = api {
+        val updates = mutableListOf<Pair<VideoPreparation?, Long?>>()
+        val api = api(headers = { _, status ->
+            if (status == 202) setHeader("Retry-After", "1")
+            if (calls.get() == 2) setHeader("X-Media-Duration", "125.75")
+        }) {
             when (calls.incrementAndGet()) {
-                1 -> 202 to json("""{"status":"preparing"}""")
-                2 -> 200 to json("""{"status":"original","streamUrl":"/api/stream/movie.ogv"}""")
+                1, 2 -> 202 to json("""{"status":"preparing"}""")
+                3 -> 200 to json("""{"status":"original","streamUrl":"/api/stream/movie.ogv"}""")
                 else -> 200 to manifest()
             }
         }
-        val playback = api.resolveVideoPlayback(account, "/api/stream/movie.ogv") { phases += it }
-        assertEquals(3, calls.get())
+        val playback = api.resolveVideoPlayback(account, "/api/stream/movie.ogv") { phase, duration -> updates += phase to duration }
+        assertEquals(4, calls.get())
         assertEquals(MimeTypes.APPLICATION_M3U8, playback.mimeType)
-        assertEquals(listOf(VideoPreparation.CHECKING, VideoPreparation.TRANSCODING, null), phases)
+        assertEquals(125_750L, playback.sourceDurationMs)
+        assertEquals(listOf(VideoPreparation.CHECKING to null, VideoPreparation.TRANSCODING to null,
+            VideoPreparation.TRANSCODING to 125_750L, null to 125_750L), updates)
     }
 
     @Test fun streamableOriginalVideosStartAfterOnePreparationRequestWithoutWaitingForTranscoding(): Unit = runBlocking {
@@ -145,7 +151,7 @@ class ServerMediaSourceTest {
         listOf("mp4", "M4V", "webm", "mov").forEachIndexed { index, extension ->
             val path = "/api/jobs/job/stream/clip.$extension?userId=owner&v=7"
             val phases = mutableListOf<VideoPreparation?>()
-            val playback = api.resolveVideoPlayback(account, path) { phases += it }
+            val playback = api.resolveVideoPlayback(account, path) { phase, _ -> phases += phase }
             assertEquals(VideoPlayback(account.origin + path, null), playback)
             assertEquals(listOf(VideoPreparation.CHECKING, null), phases)
             assertEquals("Playback must not poll for a completed transcode or download media", index + 1, seen.size)
@@ -255,7 +261,7 @@ class ServerMediaSourceTest {
         val track = Track("job", "movie.AVI", mediaType = "video", streamUrl = "/api/stream/movie.AVI")
         val phases = mutableListOf<VideoPreparation?>()
         val player = ExoPlayer.Builder(context).setMediaSourceFactory(ServerMediaSourceFactory(source, api, account,
-            onVideoPreparation = { item, phase ->
+            onVideoPreparation = { item, phase, _ ->
                 assertEquals(Looper.getMainLooper(), Looper.myLooper())
                 assertEquals(track, item.asTrack())
                 phases += phase
@@ -276,6 +282,17 @@ class ServerMediaSourceTest {
     @Test fun standaloneVideoPlaysAndSeeksWhileTheEventPlaylistGrows() = checkGrowingVideo(linked = false)
 
     @Test fun linkedVideoUsesTheScopedGrowingStreamInsteadOfDownloadingTheOriginal() = checkGrowingVideo(linked = true)
+
+    @Test fun absentOrInvalidDurationHintsLeaveTheHlsTimelineOpenEnded(): Unit = runBlocking {
+        val hint = AtomicReference<String?>()
+        val api = api(headers = { _, _ -> hint.get()?.let { setHeader("X-Media-Duration", it) } }) { 200 to manifest() }
+        for (value in listOf(null, "unknown", "-10", "NaN", "1e25")) {
+            hint.set(value)
+            val playback = api.resolveVideoPlayback(account, "/api/stream/movie.mkv")
+            assertEquals(MimeTypes.APPLICATION_M3U8, playback.mimeType)
+            assertNull(playback.sourceDurationMs)
+        }
+    }
 
     @Test fun rejectedSegmentIsAPlaybackErrorNotAnOriginalFileFallback() {
         val seen = CopyOnWriteArrayList<Request>()
@@ -320,7 +337,10 @@ class ServerMediaSourceTest {
             buildMap { while (true) { val entry = zip.nextEntry ?: break; put(entry.name, zip.readBytes()) } }
         }
         fun assetUrl(asset: String) = "$stream&format=hls&asset=$revision%2F${asset.replace("/", "%2F")}"
-        val api = api { request ->
+        val api = api(headers = { request, code ->
+            if (request.url.queryParameter("asset") == null && code == (if (linked) 202 else 200))
+                setHeader("X-Media-Duration", "20.125")
+        }) { request ->
             seen += request
             val asset = request.url.queryParameter("asset")
             when {
@@ -357,7 +377,7 @@ class ServerMediaSourceTest {
         val phases = mutableListOf<VideoPreparation?>()
         val player = if (linked) createSongVideoPlayer(context, handle, api, account, stream, phases::add)
         else ExoPlayer.Builder(context).setMediaSourceFactory(ServerMediaSourceFactory(handle.factory, api, account,
-            onVideoPreparation = { _, phase -> phases += phase })).build().apply { setMediaItem(track.toMediaItem(api)) }
+            onVideoPreparation = { _, phase, _ -> phases += phase })).build().apply { setMediaItem(track.toMediaItem(api)) }
         try {
             player.prepare()
             waitUntil { player.playerError != null || player.playbackState == Player.STATE_READY }
@@ -365,6 +385,7 @@ class ServerMediaSourceTest {
             assertEquals(listOf(VideoPreparation.CHECKING, VideoPreparation.TRANSCODING, null), phases)
             assertTrue(player.hasGrowingVideoPlaylist)
             assertEquals(16_000L, player.duration)
+            assertEquals(20_125L, player.currentMediaItem?.mediaMetadata?.durationMs)
             assertEquals(0L, player.currentPosition)
             assertEquals(0L, player.currentTimeline.getWindow(0, Timeline.Window()).defaultPositionMs)
             assertTrue(player.isCurrentMediaItemSeekable)
@@ -404,6 +425,9 @@ class ServerMediaSourceTest {
             waitUntil { player.playerError != null || seen.any { it.url.queryParameter("asset").orEmpty().endsWith("/segment-000004.ts") } }
             assertNull(player.playerError)
             player.pause()
+            // Read the settled position, not the app thread's optimistic position before pause is processed.
+            assertTrue(player.createMessage { _, _ -> }.send().blockUntilDelivered(5_000))
+            shadowOf(Looper.getMainLooper()).idle()
             val position = player.currentPosition
             completed.set(true)
             waitUntil { player.playerError != null || !player.isCurrentMediaItemDynamic }

@@ -69,9 +69,17 @@ than being rotated to fit the screen.
 Standalone and linked song videos can play while ssMusic_Server is still
 transcoding. Once the first four-second H.264/AAC segments are ready, the player
 starts at the beginning and refreshes the HLS playlist as more segments arrive.
-For standalone videos the seek bar covers the encoded portion and grows to the
-full duration. If you seek the song past its linked video's available picture,
-the audio continues and the picture resynchronizes when that position is ready.
+In the mini-player, Now Playing, and fullscreen, the seek bar shows played time
+in the accent color. A neutral band on the same bar marks the available range;
+the dim remainder is not ready yet. For a standalone video still being transcoded,
+the range grows as the server publishes segments, not as the phone buffers them.
+When FFprobe can determine the full source duration, ssMusic_Server sends it in
+seconds (including fractions) as `X-Media-Duration` on HLS master playlists and
+`202` preparation responses. The player can show the total while waiting for the
+first segment, but seeking stays disabled until the playlist is seekable. If the
+duration is unknown, the growing bar spans the published portion with a faded end.
+For a linked video, the band shows how much picture is ready on the song's
+timeline. You can still seek the audio beyond it; the video catches up.
 
 If the server offers a compatible original (MP4, M4V, WebM, or MOV), playback
 can start immediately without switching streams mid-track. OGV, MKV, AVI, MPG,

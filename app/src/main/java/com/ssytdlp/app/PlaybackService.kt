@@ -132,11 +132,12 @@ class PlaybackService : MediaLibraryService() {
         lateinit var player: ExoPlayer
         player = ExoPlayer.Builder(this, renderers)
             .setMediaSourceFactory(ServerMediaSourceFactory(source, app.api, account,
-                onVideoPreparation = { item, phase ->
+                onVideoPreparation = { item, phase, durationMs ->
                     session?.takeIf { it.player === player && player.currentMediaItem?.mediaId == item.mediaId }
                         ?.setSessionExtras(Bundle().apply {
                             putString(VIDEO_PREPARATION_MEDIA_ID_EXTRA, item.mediaId)
                             putString(VIDEO_PREPARATION_EXTRA, phase?.name)
+                            durationMs?.let { putLong(VIDEO_SOURCE_DURATION_MS_EXTRA, it) }
                         })
                 }))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)

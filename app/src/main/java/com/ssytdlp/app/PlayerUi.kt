@@ -39,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -51,11 +52,14 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -66,6 +70,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -121,14 +126,7 @@ fun MiniPlayer(state: PlaybackState, artwork: String?, expand: () -> Unit, toggl
                 }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     ShuffleButton(state.shuffle, shuffle)
-                    key(track.key) {
-                        var seeking by remember(state.duration) { mutableStateOf<Float?>(null) }
-                        Slider(value = seeking ?: state.position.toFloat().coerceIn(0f, state.duration.toFloat().coerceAtLeast(1f)),
-                            onValueChange = { seeking = it },
-                            onValueChangeFinished = { seeking?.let { onSeek(it.toLong()) }; seeking = null },
-                            valueRange = 0f..state.duration.toFloat().coerceAtLeast(1f), enabled = state.duration > 0,
-                            modifier = Modifier.weight(1f).padding(horizontal = 12.dp).semantics { contentDescription = "Playback position" })
-                    }
+                    PlaybackSeekSlider(state, onSeek, Modifier.weight(1f).padding(horizontal = 12.dp))
                     actions()
                 }
             }
@@ -202,6 +200,9 @@ fun NowPlayingScreen(model: MusicViewModel, state: PlaybackState, onBack: () -> 
     val visibleTab = if (landscape && tab == 2) 0 else tab
     var ratingTrack by remember { mutableStateOf<Track?>(null) }
     val account by model.sessions.account.collectAsStateWithLifecycle()
+    val linkedVideoEnd = remember(state.track?.key, visibleTab, account?.origin, account?.user?.id, account?.session) {
+        mutableStateOf<Long?>(null)
+    }
     var menuIndex by remember(state.queue, account?.origin, account?.user?.id, account?.session) {
         mutableStateOf<Int?>(null)
     }
@@ -289,7 +290,7 @@ fun NowPlayingScreen(model: MusicViewModel, state: PlaybackState, onBack: () -> 
                                 artworkOffset = { artworkOffset }, transcription = model.library.transcription(state.track),
                                 display = model.playerDisplay, onDisplay = model::choosePlayerDisplay,
                                 songVideo = model.library.songVideo(state.track), api = model.api, account = account,
-                                audioCache = model.sessions.audioCache,
+                                audioCache = model.sessions.audioCache, linkedVideoEnd = linkedVideoEnd,
                                 visualizerStyle = model.audioVisualizerStyle, onVisualizerStyle = model::chooseAudioVisualizerStyle,
                                 rating = if (landscape) rating else ({})) {
                                 model.playback.play(listOfNotNull(state.track?.noVocalsVersion))
@@ -300,7 +301,8 @@ fun NowPlayingScreen(model: MusicViewModel, state: PlaybackState, onBack: () -> 
                         }
                         if (visibleTab == 0 && !landscape) rating()
                         PlayerTransport(state, model.playback::seek, model.playback::previous, model.playback::toggle,
-                            model.playback::next, model.playback::shuffle, model.playback::repeat, compact = landscape)
+                            model.playback::next, model.playback::shuffle, model.playback::repeat, compact = landscape,
+                            videoReadyEndMs = linkedVideoEnd.value)
                     }
                 }
                 if (landscape) Column(Modifier.weight(0.35f).fillMaxHeight().testTag("now-playing-queue-pane")) {
@@ -561,6 +563,7 @@ internal fun PlayerArtwork(state: PlaybackState, metadata: SongMetadata?, modifi
     transcription: Transcription? = null, display: PlayerDisplay = PlayerDisplay.ALBUM_ART,
     onDisplay: (PlayerDisplay) -> Unit = {}, songVideo: SongVideo = SongVideo(state.track?.videoUrl, state.track?.linkedVideo),
     api: ServerApi? = null, account: Account? = null, audioCache: AudioCache? = null,
+    linkedVideoEnd: MutableState<Long?> = remember { mutableStateOf(null) },
     visualizerStyle: AudioVisualizerStyle = AudioVisualizerStyle.WAVEFORM,
     onVisualizerStyle: (AudioVisualizerStyle) -> Unit = {}, rating: @Composable () -> Unit = {},
     onInstrumental: () -> Unit = {}) {
@@ -624,7 +627,7 @@ internal fun PlayerArtwork(state: PlaybackState, metadata: SongMetadata?, modifi
         } else visualModifier, artwork = metadata?.artwork,
             visualizerStyle = visualizerStyle.takeIf { song && visibleDisplay == PlayerDisplay.AUDIO_VISUALIZER },
             linkedStream = songVideo.linkedVideo?.streamUrl.takeIf { song && visibleDisplay == PlayerDisplay.VIDEO },
-            api = api, account = account, cache = audioCache)
+            api = api, account = account, cache = audioCache, linkedVideoEnd = linkedVideoEnd)
     }
     val details: @Composable () -> Unit = {
         if (!landscape) Text(metadata?.title?.ifBlank { null } ?: track?.displayTitle.orEmpty(), style = MaterialTheme.typography.headlineSmall,
@@ -708,25 +711,69 @@ internal fun PlayerRating(rating: Int, enabled: Boolean, onRating: (Int) -> Unit
 }
 
 @Composable
-fun PlayerTransport(state: PlaybackState, onSeek: (Long) -> Unit, previous: () -> Unit, toggle: () -> Unit,
-    next: () -> Unit, shuffle: () -> Unit, repeat: () -> Unit, compact: Boolean = false) {
-    var seeking by remember(state.track?.key) { mutableStateOf<Float?>(null) }
-    val slider: @Composable (Modifier) -> Unit = { modifier ->
-        Slider(value = seeking ?: state.position.toFloat().coerceIn(0f, state.duration.toFloat().coerceAtLeast(1f)),
-            onValueChange = { seeking = it }, onValueChangeFinished = { seeking?.let { onSeek(it.toLong()) }; seeking = null },
-            valueRange = 0f..state.duration.toFloat().coerceAtLeast(1f), enabled = state.duration > 0,
-            modifier = modifier.semantics { contentDescription = "Playback position" })
+private fun rememberSeekPreview(state: PlaybackState) =
+    remember(state.track?.key, state.index, state.seekableEndMs != null) { mutableStateOf<Float?>(null) }
+
+@Composable
+private fun PlaybackSeekSlider(state: PlaybackState, onSeek: (Long) -> Unit, modifier: Modifier,
+    preview: MutableState<Float?> = rememberSeekPreview(state), videoReadyEndMs: Long? = null) {
+    val end = state.seekableEndMs
+    val duration = state.seekBarDurationMs.coerceAtLeast(1L)
+    val bounds = 0f..duration.toFloat()
+    val position = (preview.value ?: state.position.toFloat()).coerceIn(0f, (end ?: duration).toFloat())
+    val ready = end?.let { (videoReadyEndMs ?: it).coerceIn(0, it) } ?: 0L
+    Slider(value = position, onValueChange = { if (end != null) preview.value = it.coerceAtMost(end.toFloat()) },
+        onValueChangeFinished = {
+            if (end != null) preview.value?.let { onSeek(it.toLong().coerceIn(0L, end)) }
+            preview.value = null
+        }, valueRange = bounds, enabled = end != null, modifier = modifier.semantics {
+            contentDescription = "Playback position"
+            if (end != null) progressBarRangeInfo = ProgressBarRangeInfo(position, 0f..end.toFloat())
+            stateDescription = if (end == null) "Seeking unavailable" else buildString {
+                append("${timestamp(position.toLong())}. Seekable: ${timestamp(0)} to ${timestamp(end)}")
+                if (videoReadyEndMs != null) append(if (ready > 0) ". Video ready through ${timestamp(ready)}" else ". Video not ready")
+            }
+        }, track = { slider ->
+            if (end == null) SliderDefaults.Track(slider, enabled = false)
+            else SeekRangeTrack(slider, ready.toFloat() / duration,
+                openEnd = state.videoPreparation == VideoPreparation.GROWING && (state.sourceDurationMs ?: 0L) < state.duration)
+        })
+}
+
+@Composable
+private fun SeekRangeTrack(slider: SliderState, readyFraction: Float, openEnd: Boolean) {
+    val rail = MaterialTheme.colorScheme.surfaceContainerHighest
+    val band = MaterialTheme.colorScheme.onSurfaceVariant
+    Box {
+        Box(Modifier.matchParentSize().clip(CircleShape).background(rail)) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth(readyFraction).background(band)) {
+                if (openEnd) {
+                    // The server hasn't published a final duration. Fade the edge rather than invent a percentage.
+                    val colors = if (LocalLayoutDirection.current == LayoutDirection.Rtl) listOf(rail, band) else listOf(band, rail)
+                    Spacer(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(12.dp)
+                        .background(Brush.horizontalGradient(colors)))
+                }
+            }
+        }
+        SliderDefaults.Track(slider, colors = SliderDefaults.colors(inactiveTrackColor = Color.Transparent),
+            drawStopIndicator = null)
     }
+}
+
+@Composable
+fun PlayerTransport(state: PlaybackState, onSeek: (Long) -> Unit, previous: () -> Unit, toggle: () -> Unit,
+    next: () -> Unit, shuffle: () -> Unit, repeat: () -> Unit, compact: Boolean = false, videoReadyEndMs: Long? = null) {
+    val preview = rememberSeekPreview(state)
     val position: @Composable () -> Unit = {
         BoxWithConstraints {
             val inline = compact && maxWidth >= 160.dp
             Column {
-                if (!inline) slider(Modifier)
+                if (!inline) PlaybackSeekSlider(state, onSeek, Modifier, preview, videoReadyEndMs)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = if (inline) Arrangement.spacedBy(4.dp) else Arrangement.SpaceBetween) {
-                    Text(timestamp(seeking?.toLong() ?: state.position), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (inline) slider(Modifier.weight(1f))
-                    Text(timestamp(state.duration), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(timestamp(preview.value?.toLong() ?: state.position), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (inline) PlaybackSeekSlider(state, onSeek, Modifier.weight(1f), preview, videoReadyEndMs)
+                    Text(timestamp(state.seekBarDurationMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
