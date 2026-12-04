@@ -29,6 +29,9 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.down
+import androidx.compose.ui.test.moveTo
+import androidx.compose.ui.test.up
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntSize
 import androidx.core.view.descendants
@@ -559,6 +562,44 @@ class SongVideoPlayerTest {
         compose.runOnIdle { state.value = state.value.copy(track = track) }
         back.assertDoesNotExist()
         forward.assertDoesNotExist()
+    }
+
+    @Test fun fullscreenSeekingUpdatesThePlayerBeforeTheFingerIsLifted() {
+        lateinit var video: ExoPlayer
+        val videoTrack = track.copy(mediaType = "video")
+        compose.runOnUiThread {
+            video = ExoPlayer.Builder(compose.activity).build()
+            video.setMediaItem(videoTrack.toMediaItem(api))
+            video.seekTo(20_000)
+        }
+        try {
+            compose.setContent {
+                MaterialTheme {
+                    PlayerMediaSurface(video, PlaybackState(track = videoTrack, position = 20_000,
+                        duration = 60_000, sourceDurationMs = 120_000), Modifier.size(300.dp, 180.dp))
+                }
+            }
+            compose.onNodeWithContentDescription("Expand video to full screen").performClick()
+            val surface = compose.onNodeWithTag("video-zoom-surface")
+            surface.performTouchInput {
+                down(Offset(width * 0.3f, height * 0.5f))
+                moveTo(Offset(width * 0.5f, height * 0.5f), delayMillis = 300)
+            }
+            compose.runOnIdle { assertTrue(video.currentPosition in 35_000..50_000) }
+            surface.performTouchInput { moveTo(Offset(width * 0.8f, height * 0.5f), delayMillis = 300) }
+            compose.runOnIdle { assertEquals(60_000L, video.currentPosition) }
+            surface.performTouchInput { up() }
+
+            val slider = compose.onNodeWithContentDescription("Playback position")
+            slider.performTouchInput {
+                down(Offset(width * 0.1f, centerY))
+                moveTo(Offset(width * 0.3f, centerY), delayMillis = 300)
+            }
+            compose.runOnIdle { assertTrue(video.currentPosition in 25_000..45_000) }
+            slider.performTouchInput { moveTo(Offset(width * 0.8f, centerY), delayMillis = 300) }
+            compose.runOnIdle { assertEquals(60_000L, video.currentPosition) }
+            slider.performTouchInput { up() }
+        } finally { compose.runOnUiThread { video.release() } }
     }
 
     @Test fun fullscreenVideoSwipesAdjustWindowBrightnessMediaVolumeAndBoundedPosition() {

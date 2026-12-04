@@ -719,15 +719,22 @@ private fun rememberSeekPreview(state: PlaybackState) =
 
 @Composable
 private fun PlaybackSeekSlider(state: PlaybackState, onSeek: (Long) -> Unit, modifier: Modifier,
-    preview: MutableState<Float?> = rememberSeekPreview(state), videoReadyEndMs: Long? = null) {
+    preview: MutableState<Float?> = rememberSeekPreview(state), videoReadyEndMs: Long? = null,
+    seekWhileDragging: Boolean = false) {
     val end = state.seekableEndMs
     val duration = state.seekBarDurationMs.coerceAtLeast(1L)
     val bounds = 0f..duration.toFloat()
     val position = (preview.value ?: state.position.toFloat()).coerceIn(0f, (end ?: duration).toFloat())
     val ready = end?.let { (videoReadyEndMs ?: it).coerceIn(0, it) } ?: 0L
-    Slider(value = position, onValueChange = { if (end != null) preview.value = it.coerceAtMost(end.toFloat()) },
+    Slider(value = position, onValueChange = {
+        if (end != null) {
+            val target = it.coerceAtMost(end.toFloat())
+            preview.value = target
+            if (seekWhileDragging) onSeek(target.toLong().coerceIn(0L, end))
+        }
+    },
         onValueChangeFinished = {
-            if (end != null) preview.value?.let { onSeek(it.toLong().coerceIn(0L, end)) }
+            if (!seekWhileDragging && end != null) preview.value?.let { onSeek(it.toLong().coerceIn(0L, end)) }
             preview.value = null
         }, valueRange = bounds, enabled = end != null, modifier = modifier.semantics {
             contentDescription = "Playback position"
@@ -766,18 +773,18 @@ private fun SeekRangeTrack(slider: SliderState, readyFraction: Float, openEnd: B
 @Composable
 fun PlayerTransport(state: PlaybackState, onSeek: (Long) -> Unit, previous: () -> Unit, toggle: () -> Unit,
     next: () -> Unit, shuffle: () -> Unit, repeat: () -> Unit, compact: Boolean = false, videoReadyEndMs: Long? = null,
-    videoSeeking: Boolean = state.track?.mediaType == "video") {
+    videoSeeking: Boolean = state.track?.mediaType == "video", seekWhileDragging: Boolean = false) {
     val preview = rememberSeekPreview(state)
     val position: @Composable () -> Unit = {
         BoxWithConstraints {
             val inline = compact && maxWidth >= 160.dp
             Column {
-                if (!inline) PlaybackSeekSlider(state, onSeek, Modifier, preview, videoReadyEndMs)
+                if (!inline) PlaybackSeekSlider(state, onSeek, Modifier, preview, videoReadyEndMs, seekWhileDragging)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = if (inline) Arrangement.spacedBy(4.dp) else Arrangement.SpaceBetween) {
                     if (videoSeeking) ShuffleButton(state.shuffle, shuffle)
                     Text(timestamp(preview.value?.toLong() ?: state.position), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (inline) PlaybackSeekSlider(state, onSeek, Modifier.weight(1f), preview, videoReadyEndMs)
+                    if (inline) PlaybackSeekSlider(state, onSeek, Modifier.weight(1f), preview, videoReadyEndMs, seekWhileDragging)
                     Text(timestamp(state.seekBarDurationMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (videoSeeking) RepeatButton(state.repeat, repeat)
                 }

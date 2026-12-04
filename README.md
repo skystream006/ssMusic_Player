@@ -19,6 +19,8 @@ Settings returns to the player when it is still available; otherwise, both the
 toolbar and system Back buttons return to the Library, including after signing in again.
 The Library top bar uses the themed gradient, while the player top bar uses the
 flat app background.
+On phones, the Library folder/playlist browser opens at full available height
+rather than leaving a gap above the sheet. Swipe down or press Back to dismiss it.
 
 Settings refreshes account, backup, and server health details when opened or
 resumed. While Settings is visible, account permissions refresh once per minute;
@@ -86,6 +88,8 @@ timeline. You can still seek the audio beyond it; the video catches up.
 Fullscreen video supports vertical swipes on the left for window brightness
 and on the right for media volume. At normal zoom, horizontal swipes seek
 (a full-width swipe represents two minutes), bounded by the available seek range.
+The video updates during both fullscreen swipe seeking and seek-bar dragging,
+without waiting for the finger to lift.
 Pinch to zoom; when zoomed, dragging pans instead. Brightness changes apply only
 to the fullscreen window; media volume changes remain in effect after closing it.
 Video controls include 10-second backward/forward buttons beside Play/Pause,
