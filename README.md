@@ -61,9 +61,12 @@ Photos are downsampled to limit memory use; encoded files above 32 MiB cannot be
 Photos retain their authored orientation, including camera EXIF orientation, rather
 than being rotated to fit the screen.
 
-MP4, M4V, WebM, MOV, OGV, MKV, AVI, MPG, and MPEG videos use the server's
-compatible H.264/AAC adaptive stream. First playback may wait for server-side
-preparation; video caching and FFmpeg must be enabled on ssMusic_Server.
+Videos use the server's compatible H.264/AAC adaptive stream when it is ready.
+MP4, M4V, WebM, and MOV start streaming the original file immediately when the
+server is still preparing its adaptive copy; playback does not wait for the full
+transcode or download. Codec support for original files depends on the device.
+OGV, MKV, AVI, MPG, and MPEG still wait for compatible server-side preparation;
+video caching and FFmpeg must be enabled on ssMusic_Server for these formats.
 If caching is disabled, only Android-compatible original videos can play.
 
 The phone needs access to the server to browse or search; the existing audio
@@ -807,6 +810,14 @@ lock. If a folder was unlocked during an earlier process, its delivered cache an
 saved queue are also discarded at the next startup. Refresh reconciles locks
 changed elsewhere. Folder PINs only control browsing/access: they do not encrypt
 folder contents or replace private-playlist ownership checks.
+
+Folder creation and **Folder access** also offer **Tertiary Access Only**.
+This option is independent of the PIN requirement: no PIN is needed unless
+**Require folder PIN** is enabled separately. The folder and its descendants
+are hidden outside the configured tertiary address; a valid LAN-first connection
+to that address can access them. Ordinary renames and moves preserve the setting.
+Changing it clears delivered media and queues, even if the request is interrupted.
+The server validates its tertiary configuration and enforces access restrictions.
 
 In **Edit playlist**, owners can make the playlist private and enable
 **Tertiary address only**. The server validates that its tertiary origin is

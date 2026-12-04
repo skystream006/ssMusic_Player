@@ -868,7 +868,8 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
 
     internal fun closeFolderAccess() { if (!busy) folderAccessTarget = null }
 
-    internal fun saveFolderAccess(name: String, isPrivate: Boolean, pin: String) = launchAction {
+    internal fun saveFolderAccess(name: String, isPrivate: Boolean, pin: String,
+        tertiaryOnly: Boolean = folderAccessTarget?.entry?.tertiaryOnly == true) = launchAction {
         val target = folderAccessTarget ?: return@launchAction
         try {
             require(sameAccount(target.account) && sessions.account.value?.user?.isShared == false) {
@@ -884,17 +885,20 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
                     "POST", json("pin" to pin))
             } else {
                 require(isValidPlaylistTitle(name)) { "Enter a folder name of 1 to 200 characters without control characters." }
-                if (isPrivate) sessions.noteFolderAccess()
-                if (isPrivate != (target.entry?.isPrivate == true) || isPrivate && pin.isNotEmpty()) {
+                if (isPrivate || tertiaryOnly) sessions.noteFolderAccess()
+                val version = library.library.version
+                val tertiaryChanged = tertiaryOnly != (target.entry?.tertiaryOnly == true)
+                if (isPrivate != (target.entry?.isPrivate == true) || isPrivate && pin.isNotEmpty() || tertiaryChanged) {
                     resetDeliveredLibrary()
                 }
                 api.request("/api/library/entries", "POST", buildJsonObject {
-                    put("version", library.library.version)
+                    put("version", version)
                     put("action", if (target.entry == null) "create-folder" else "update-folder")
                     put("id", target.entry?.id ?: UUID.randomUUID().toString())
                     put("name", name.trim())
                     put("parentId", (target.entry?.parentId ?: target.parentId)?.let(::JsonPrimitive) ?: JsonNull)
                     put("private", isPrivate)
+                    if (tertiaryChanged) put("tertiaryOnly", tertiaryOnly)
                     if (isPrivate && pin.isNotEmpty()) put("pin", pin)
                 })
             }
@@ -903,6 +907,9 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
             library = library.withLibrary(updated).copy(tracks = TrackPage())
             folderAccessTarget = null
             if (target.unlock) target.onUnlocked()
+            else if (tertiaryOnly) {
+                message("Folder restricted to the tertiary address. It is available through a valid LAN-first connection to that address.")
+            }
             refreshTracks()
         } catch (error: Exception) {
             if (error is CancellationException) throw error
