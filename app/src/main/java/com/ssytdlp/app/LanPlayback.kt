@@ -50,7 +50,23 @@ internal class LanPlaybackRouter(
 ) : Interceptor {
     private data class Route(val primary: Account, val config: LanPlaybackConfig, val network: Long)
     private data class Failure(val route: Route, val at: Long)
+    private data class Selection(val primaryOrigin: String, val userId: String, val lanOrigin: String, val network: Long)
     @Volatile private var failure: Failure? = null
+    private var selection: Selection? = null
+
+    private fun Route.selection() = Selection(primary.origin, primary.user.id, config.origin, network)
+
+    @Synchronized private fun selected(route: Route) {
+        val next = route.selection()
+        if (selection == next) return
+        selection = next
+        DebugLog.event(DebugEvent.LAN_PLAYBACK_SELECTED)
+    }
+
+    private fun primary(chain: Interceptor.Chain): Response {
+        synchronized(this) { selection = null }
+        return chain.proceed(chain.request())
+    }
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
@@ -62,18 +78,18 @@ internal class LanPlaybackRouter(
         val primary = request.tag(ServerApi.RequestOwner::class.java)?.account
             ?: throw IOException("Missing playback account.")
         requirePrimary(primary)
-        val config = configuration()?.takeIf { it.belongsTo(primary) } ?: return chain.proceed(request)
+        val config = configuration()?.takeIf { it.belongsTo(primary) } ?: return primary(chain)
         val lan = config.account?.takeIf { it.origin == config.origin && it.user.id == primary.user.id }
-            ?: return chain.proceed(request)
+            ?: return primary(chain)
         if (!Instant.parse(lan.session.expiresAt).isAfter(Instant.now())) {
             clearSession(lan.session.token)
-            return chain.proceed(request)
+            return primary(chain)
         }
-        val network = wifiNetwork() ?: return chain.proceed(request)
+        val network = wifiNetwork() ?: return primary(chain)
         val route = Route(primary, config, network)
         failure?.let {
             if (it.route == route && nanoTime() - it.at < TimeUnit.SECONDS.toNanos(30)) {
-                return chain.proceed(request)
+                return primary(chain)
             }
         }
         val path = request.url.encodedPath + (request.url.encodedQuery?.let { "?$it" } ?: "")
@@ -91,7 +107,7 @@ internal class LanPlaybackRouter(
                 try { requireCurrent(route) }
                 catch (error: IOException) { response.close(); throw error }
                 if (response.code == 401) clearSession(lan.session.token)
-                DebugLog.event(DebugEvent.LAN_PLAYBACK_SELECTED)
+                selected(route)
                 // Keep the canonical URI, but retain the actual session for status handling.
                 return response.newBuilder().request(request.newBuilder()
                     .tag(ServerApi.RequestSession::class.java, ServerApi.RequestSession(lan)).build())
@@ -108,7 +124,7 @@ internal class LanPlaybackRouter(
         }
         requirePrimary(primary)
         if (chain.call().isCanceled()) throw IOException("Playback request cancelled.")
-        return chain.proceed(request)
+        return primary(chain)
     }
 
     private fun watchBody(body: ResponseBody, route: Route, chain: Interceptor.Chain): ResponseBody {
@@ -146,6 +162,7 @@ internal class LanPlaybackRouter(
 
     private fun failed(route: Route, status: Int? = null, error: IOException? = null) {
         failure = Failure(route, nanoTime())
+        synchronized(this) { if (selection == route.selection()) selection = null }
         DebugLog.event(DebugEvent.LAN_PLAYBACK_FALLBACK, status = status, error = error)
     }
 }
