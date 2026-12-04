@@ -618,24 +618,13 @@ internal fun PlayerArtwork(state: PlaybackState, metadata: SongMetadata?, modifi
         }
     }
     val visual: @Composable (Modifier) -> Unit = { visualModifier ->
-        if (track?.mediaType == "image") {
-            PhotoPlayer(state, api, account, audioCache, controller, visualModifier)
-        } else if (track?.mediaType == "video") key(track.key) {
-            VideoPlayerSurface(controller, state, visualModifier) {
-                if (state.buffering && state.error == null)
-                    VideoLoadingIndicator(state.videoPreparation?.label ?: "Buffering video...")
-            }
-        }
-        else {
-            val artworkModifier = visualModifier.absoluteOffset { IntOffset(artworkOffset().roundToInt(), 0) }
-            if (visibleDisplay == PlayerDisplay.VIDEO && songVideo.available) {
-                SongVideoPlayer(state, api, account, requireNotNull(songVideo.linkedVideo?.streamUrl), controller,
-                    requireNotNull(audioCache), artworkModifier)
-            } else if (visibleDisplay == PlayerDisplay.AUDIO_VISUALIZER && track != null) key(track.key) {
-                PlaybackAudioVisualizer(state.playing && !state.buffering && state.error == null,
-                    visualizerStyle, artworkModifier)
-            } else AlbumArtwork(metadata?.artwork, artworkModifier)
-        }
+        val song = track?.mediaType == "audio"
+        PlayerMediaSurface(controller, state, if (song) visualModifier.absoluteOffset {
+            IntOffset(artworkOffset().roundToInt(), 0)
+        } else visualModifier, artwork = metadata?.artwork,
+            visualizerStyle = visualizerStyle.takeIf { song && visibleDisplay == PlayerDisplay.AUDIO_VISUALIZER },
+            linkedStream = songVideo.linkedVideo?.streamUrl.takeIf { song && visibleDisplay == PlayerDisplay.VIDEO },
+            api = api, account = account, cache = audioCache)
     }
     val details: @Composable () -> Unit = {
         if (!landscape) Text(metadata?.title?.ifBlank { null } ?: track?.displayTitle.orEmpty(), style = MaterialTheme.typography.headlineSmall,
@@ -951,7 +940,7 @@ internal fun formatLyricTimestamp(time: Double): String {
 }
 
 @Composable
-fun AlbumArtwork(artwork: String?, modifier: Modifier = Modifier) {
+fun AlbumArtwork(artwork: String?, modifier: Modifier = Modifier, framed: Boolean = true) {
     val app = LocalContext.current.applicationContext as? MusicApplication
     val scope = rememberCoroutineScope()
     val cache = LocalMetadataArtworkCache.current ?: app?.artworkCache ?: remember { MetadataArtworkCache(scope) }
@@ -964,9 +953,10 @@ fun AlbumArtwork(artwork: String?, modifier: Modifier = Modifier) {
         val bitmap by produceState(cache.peek(source, pixels, generation)?.asImageBitmap(), pixels) {
             if (pixels > 0) value = cache.load(source, pixels, generation)?.asImageBitmap()
         }
-        Box(modifier.onSizeChanged { pixels = artworkSizeBucket(maxOf(it.width, it.height)) }
-            .clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow)
+        val frame = if (framed) Modifier.clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+            else Modifier
+        Box(modifier.onSizeChanged { pixels = artworkSizeBucket(maxOf(it.width, it.height)) }.then(frame)
             .drawWithContent {
                 drawContent()
                 if (bitmap != null && !display.drawn) {

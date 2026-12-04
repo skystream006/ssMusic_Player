@@ -26,8 +26,9 @@ backup status refreshes every five seconds only while a backup is running.
 Diagnostic LAN-selection events record route changes rather than every request;
 API status events still record individual responses.
 When debug logging is enabled, the top toolbar shows a **View debug log** button
-in the Library, player, Settings, and Jobs. The viewer supports refreshing and
-sharing a snapshot; saved logs remain accessible from Settings when logging is off.
+in the Library, player, Settings, and Jobs. In the viewer, **Clear log** removes
+the saved entries without changing the logging setting. You can also refresh or
+share a snapshot. Saved logs remain accessible from Settings when logging is off.
 
 ## Android Auto
 
@@ -432,18 +433,20 @@ restarting the audio. Video playback is released when hidden or backgrounded;
 the existing audio service keeps playing. Shared-library videos retain the
 server's access controls. Display and visualizer-style choices persist on this
 device; selecting Video falls back to album art for songs without a ready video.
-For either a standalone video or a linked song video, tap **Expand video to full
-screen** in the video corner to hide the surrounding player and system bars.
-Tap **Exit full screen video** or press Back to return. Fullscreen keeps the same
-player and playback position, including linked-video synchronization with song audio.
+Tap the expand button in the corner of a video, photo, or song's album art to
+hide the surrounding player and system bars. Previous, Next, and automatic
+track changes keep fullscreen open, even when the queue switches media types.
+Songs show their album art (or the theme logo if no cover is available), unless
+**Video** is selected and a linked video is ready. Tap the exit button or press
+Back to return to the current track without restarting playback.
 Fullscreen shows the same play/pause, previous/next, shuffle, repeat, seek bar,
 and elapsed/total time controls as the player. For linked song videos, these
 controls operate the song audio and queue; the muted video stays synchronized.
 The controls remain fixed and usable while the picture is zoomed or panned.
-Pinch to zoom from 100% to 500% and drag to pan the enlarged video. The fixed
-**Zoom in video** / **Zoom out video** buttons also adjust zoom; tap the percentage
-to reset it. Leaving fullscreen or changing videos resets zoom without changing playback.
-This requires the server's `/api/jobs/:id/files/:name/video` and
+Pinch to zoom from 100% to 500% and drag to pan the picture. The zoom buttons
+also adjust zoom; tap the percentage to reset it. Leaving fullscreen or changing
+tracks resets zoom without changing playback.
+Linked song videos require the server's `/api/jobs/:id/files/:name/video` and
 `/api/jobs/:id/video/:name` endpoints introduced in the linked-video update.
 
 The mini-player has the same **More song actions** menu beside its progress slider,

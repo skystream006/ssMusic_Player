@@ -2,7 +2,6 @@ package com.ssytdlp.app
 
 import android.content.Context
 import android.view.LayoutInflater
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
@@ -34,11 +33,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -97,6 +94,15 @@ internal data class VideoZoomState(val scale: Float = 1f, val offset: Offset = O
     }
 }
 
+internal typealias MediaFrame = @Composable BoxScope.(expanded: Boolean, zoom: VideoZoomState) -> Unit
+
+internal fun Modifier.mediaZoom(zoom: VideoZoomState): Modifier = if (zoom.scale == 1f) this else graphicsLayer {
+    scaleX = zoom.scale
+    scaleY = zoom.scale
+    translationX = zoom.offset.x
+    translationY = zoom.offset.y
+}
+
 internal fun synchronizeSongVideo(video: Player, state: PlaybackState, audio: Player? = null, forceSeek: Boolean = false) {
     video.volume = 0f
     if (video.playerError != null || audio != null && audio.currentMediaItem?.asTrack()?.key != state.track?.key) {
@@ -142,11 +148,10 @@ internal fun createSongVideoPlayer(context: Context, cache: AudioCache.Handle, a
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
-internal fun SongVideoPlayer(state: PlaybackState, api: ServerApi?, account: Account?, streamUrl: String,
-    audio: Player?, cache: AudioCache, modifier: Modifier = Modifier) {
+private fun rememberLinkedVideoFrame(state: PlaybackState, api: ServerApi?, account: Account?, streamUrl: String,
+    audio: Player?, cache: AudioCache): MediaFrame {
     if (api == null || account == null) {
-        Box(modifier, contentAlignment = Alignment.Center) { Text("Sign in to watch the song video.") }
-        return
+        return { _, _ -> Text("Sign in to watch the song video.") }
     }
     val context = LocalContext.current
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
@@ -221,15 +226,14 @@ internal fun SongVideoPlayer(state: PlaybackState, api: ServerApi?, account: Acc
         }
     }
     SideEffect { player?.let { synchronizeSongVideo(it, state, audio) } }
-    key(api, owner, trackKey, streamUrl) {
-        VideoPlayerSurface(player, state, modifier.testTag("linked-song-video"), controls = audio) {
-            if (resumed && buffering && error == null) VideoLoadingIndicator("Buffering song video...")
-            error?.let {
-                Column(Modifier.background(MaterialTheme.colorScheme.surface).padding(12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(it, color = MaterialTheme.colorScheme.error)
-                    TextButton(onClick = { attempt++ }) { Text("Retry video") }
-                }
+    return { expanded, zoom ->
+        VideoFrame(player, expanded, zoom)
+        if (resumed && buffering && error == null) VideoLoadingIndicator("Buffering song video...")
+        error?.let {
+            Column(Modifier.background(MaterialTheme.colorScheme.surface).padding(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(it, color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = { attempt++ }) { Text("Retry video") }
             }
         }
     }
@@ -246,45 +250,62 @@ internal fun VideoLoadingIndicator(message: String) {
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
-internal fun VideoPlayerSurface(player: Player?, state: PlaybackState, modifier: Modifier = Modifier,
-    controls: Player? = player,
-    image: ImageBitmap? = null,
-    overlay: @Composable BoxScope.() -> Unit = {}) {
-    val title = state.track?.displayTitle.orEmpty()
-    val media = if (state.track?.mediaType == "image") "photo" else "video"
-    val description = if (media == "photo") "Photo for $title" else "Video for $title"
-    var fullscreen by rememberSaveable { mutableStateOf(false) }
-    var zoom by remember(fullscreen) { mutableStateOf(VideoZoomState()) }
+private fun BoxScope.VideoFrame(player: Player?, expanded: Boolean, zoom: VideoZoomState) {
+    AndroidView(factory = {
+        if (expanded) LayoutInflater.from(it).inflate(R.layout.fullscreen_video_player, null) as PlayerView
+        else PlayerView(it).apply { useController = false }
+    }, update = {
+        it.player = player
+        it.scaleX = zoom.scale
+        it.scaleY = zoom.scale
+        it.translationX = zoom.offset.x
+        it.translationY = zoom.offset.y
+    }, onRelease = { it.player = null }, modifier = Modifier.matchParentSize())
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+@Composable
+internal fun PlayerMediaSurface(controls: Player?, state: PlaybackState, modifier: Modifier = Modifier,
+    artwork: String? = null, visualizerStyle: AudioVisualizerStyle? = null, linkedStream: String? = null,
+    api: ServerApi? = null, account: Account? = null, cache: AudioCache? = null) {
+    val track = state.track ?: return
+    val media = when {
+        track.mediaType == "image" -> "photo"
+        track.mediaType == "video" || linkedStream != null -> "video"
+        else -> "album art"
+    }
+    val description = "${media.replaceFirstChar { it.uppercaseChar() }} for ${track.displayTitle}"
+    val canExpand = visualizerStyle == null && (linkedStream == null || account != null && api != null)
+    var fullscreen by rememberSaveable(api, account?.origin, account?.user?.id, account?.session) { mutableStateOf(false) }
+    val zoomState = remember(fullscreen, track.key, track.streamUrl, linkedStream, state.index) { mutableStateOf(VideoZoomState()) }
+    var zoom by zoomState
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+
+    // Keep media resources outside the dialog so expanding or dismissing it only moves the picture.
+    val frame: MediaFrame = when {
+        track.mediaType == "image" -> rememberPhotoFrame(state, api, account, cache)
+        track.mediaType == "video" -> { expanded, scale ->
+            VideoFrame(controls, expanded, scale)
+            if (state.buffering && state.error == null)
+                VideoLoadingIndicator(state.videoPreparation?.label ?: "Buffering video...")
+        }
+        linkedStream != null -> rememberLinkedVideoFrame(state, api, account, linkedStream, controls, requireNotNull(cache))
+        else -> { expanded, scale ->
+            if (!expanded && visualizerStyle != null) key(track.key) {
+                PlaybackAudioVisualizer(state.playing && !state.buffering && state.error == null,
+                    visualizerStyle, Modifier.matchParentSize())
+            } else AlbumArtwork(artwork, Modifier.matchParentSize().mediaZoom(scale), framed = !expanded)
+        }
+    }
     val content: @Composable BoxScope.(Boolean) -> Unit = { expanded ->
-        if (media == "photo") {
-            image?.let {
-                Image(it, null, Modifier.matchParentSize().testTag("player-photo").graphicsLayer {
-                    scaleX = if (expanded) zoom.scale else 1f
-                    scaleY = if (expanded) zoom.scale else 1f
-                    translationX = if (expanded) zoom.offset.x else 0f
-                    translationY = if (expanded) zoom.offset.y else 0f
-                }, contentScale = ContentScale.Fit)
-            }
-        } else AndroidView(factory = {
-            if (expanded) LayoutInflater.from(it).inflate(R.layout.fullscreen_video_player, null) as PlayerView
-            else PlayerView(it).apply { useController = false }
-        }, update = {
-            it.player = player
-            it.scaleX = if (expanded) zoom.scale else 1f
-            it.scaleY = if (expanded) zoom.scale else 1f
-            it.translationX = if (expanded) zoom.offset.x else 0f
-            it.translationY = if (expanded) zoom.offset.y else 0f
-        }, onRelease = { it.player = null },
-            modifier = Modifier.matchParentSize())
-        if (expanded) {
-            Box(Modifier.matchParentSize().testTag("video-zoom-surface").pointerInput(Unit) {
+        Box(Modifier.matchParentSize().then(if (expanded)
+            Modifier.testTag("video-zoom-surface").pointerInput(zoomState) {
                 detectTransformGestures { centroid, pan, scale, _ ->
                     zoom = zoom.transform(scale, pan, centroid, viewportSize)
                 }
-            })
+            } else Modifier), contentAlignment = Alignment.Center) {
+            frame(expanded, zoom)
         }
-        overlay()
         if (expanded && controls != null) {
             Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)) {
@@ -321,14 +342,18 @@ internal fun VideoPlayerSurface(player: Player?, state: PlaybackState, modifier:
                 }
             }
         }
-        IconButton(onClick = { fullscreen = !expanded },
-            modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(8.dp)
-                .background(Color.Black.copy(alpha = 0.65f), CircleShape)) {
-            Icon(if (expanded) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                if (expanded) "Exit full screen $media" else "Expand $media to full screen", tint = Color.White)
+        if (expanded || canExpand) {
+            IconButton(onClick = { fullscreen = !expanded },
+                modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(8.dp)
+                    .background(Color.Black.copy(alpha = 0.65f), CircleShape)) {
+                Icon(if (expanded) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                    if (expanded) "Exit full screen $media" else "Expand $media to full screen", tint = Color.White)
+            }
         }
     }
-    Box(modifier.background(Color.Black).semantics { contentDescription = description },
+    Box(modifier.then(if (linkedStream != null) Modifier.testTag("linked-song-video") else Modifier)
+        .then(if (media == "album art") Modifier else Modifier.background(Color.Black))
+        .semantics { if (!fullscreen && visualizerStyle == null) contentDescription = description },
         contentAlignment = Alignment.Center) {
         if (!fullscreen) content(false)
     }

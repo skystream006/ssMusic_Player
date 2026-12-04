@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -92,8 +93,7 @@ fun DebugLogSettings() {
             TextButton(enabled = !busy, onClick = {
                 busy = true
                 scope.launch {
-                    val cleared = withContext(Dispatchers.IO) { DebugLog.clear() }
-                    message = if (cleared) "Debug logs cleared." else "Could not clear debug logs."
+                    message = clearDebugLog()
                     busy = false
                 }
             }) { Text("Clear logs") }
@@ -137,7 +137,18 @@ private fun DebugLogDialog(onDismiss: () -> Unit) {
     }
     AlertDialog(
             onDismissRequest = onDismiss,
-            title = { Text("Debug log") },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Debug log", Modifier.weight(1f))
+                    TextButton(enabled = !busy, onClick = {
+                        busy = true
+                        scope.launch {
+                            message = clearDebugLog { log = "" }
+                            busy = false
+                        }
+                    }) { Text("Clear log") }
+                }
+            },
             text = {
                 Column {
                     SelectionContainer {
@@ -154,6 +165,7 @@ private fun DebugLogDialog(onDismiss: () -> Unit) {
                     busy = true
                     scope.launch {
                         log = withContext(Dispatchers.IO) { DebugLog.read() }
+                        message = null
                         busy = false
                     }
                 }) { Text("Refresh") }
@@ -162,6 +174,12 @@ private fun DebugLogDialog(onDismiss: () -> Unit) {
                 }) { Text("Share snapshot") }
             }
         )
+}
+
+private suspend fun clearDebugLog(onCleared: () -> Unit = {}): String {
+    if (!withContext(Dispatchers.IO) { DebugLog.clear() }) return "Could not clear debug logs."
+    onCleared()
+    return "Debug logs cleared."
 }
 
 private fun shareDebugSnapshot(context: Context, text: String): String? =
