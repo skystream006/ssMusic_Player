@@ -126,13 +126,14 @@ class PlaylistEditingTest {
             } else null
         }
         lateinit var browsing: LibraryBrowsingState
+        var dismissed = false
         compose.setContent { MusicTheme {
             browsing = rememberLibraryBrowsingState(model.library)
-            LibraryBrowser(model, browsing) {}
+            LibraryBrowser(model, browsing) { dismissed = true }
             FolderAccessEditor(model)
         } }
         compose.onNodeWithText("Favorites").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Expand Collection").performClick()
+        compose.onNodeWithText("Collection").performClick()
         assertFalse("parent" in browsing.expandedFolders)
         compose.onNodeWithText("Unlock").assertIsNotEnabled()
         compose.onNodeWithText("PIN").performTextInput("12345")
@@ -145,9 +146,32 @@ class PlaylistEditingTest {
         waitFor { !model.busy && model.folderAccessTarget == null }
         assertTrue("parent" in browsing.expandedFolders)
         compose.onNodeWithText("Favorites").assertIsDisplayed()
+        assertNull(model.library.selectedId)
+        assertFalse(dismissed)
+        assertTrue(requests.filter { it.url.encodedPath == "/api/library/tracks" }
+            .all { it.url.queryParameter("entryId") == null })
         assertEquals(2, attempts.get())
         val sent = requests.filter { it.method == "POST" }
         assertTrue(sent.all { body(it) == json("pin" to "123456") })
+    }
+
+    @Test fun folderRowTapsToggleChildrenWithoutChangingSelectionOrDismissingBrowser() {
+        startModel()
+        compose.runOnUiThread { state.value = model.library.copy(selectedId = entry.id) }
+        var dismissed = false
+        compose.setContent { MusicTheme { LibraryBrowser(model) { dismissed = true } } }
+        compose.onNodeWithText("Playlist").assertIsSelected()
+        compose.onNodeWithText("Favorites").assertDoesNotExist()
+        compose.onNodeWithText("Collection").performClick()
+        compose.onNodeWithText("Favorites").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Collapse Collection").assertIsDisplayed()
+        compose.onNodeWithText("Collection").performClick()
+        compose.onNodeWithText("Favorites").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Expand Collection").assertIsDisplayed()
+        compose.onNodeWithText("Playlist").assertIsSelected()
+        assertEquals(entry.id, model.library.selectedId)
+        assertFalse(dismissed)
+        assertTrue(requests.isEmpty())
     }
 
     @Config(qualifiers = "w320dp-h800dp")

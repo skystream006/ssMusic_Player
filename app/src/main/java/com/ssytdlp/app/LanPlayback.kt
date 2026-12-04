@@ -65,16 +65,21 @@ internal class LanPlaybackRouter(
 
     private fun primary(chain: Interceptor.Chain): Response {
         synchronized(this) { selection = null }
-        return chain.proceed(chain.request())
+        return chain.proceed(chain.request()).also { response ->
+            if (isMedia(chain.request().url.encodedPath))
+                DebugLog.verbose(DebugEvent.PLAYBACK_REQUEST_PRIMARY, status = response.code)
+        }
     }
+
+    private fun isMedia(path: String) =
+        Regex("/api/(stream/[^/]+|jobs/[^/]+/(stream|download|video)/[^/]+)").matches(path)
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         // Account refresh and logout belong to the primary session, not the LAN session.
         if (request.url.encodedPath.startsWith("/api/auth/")) return chain.proceed(request)
         val readOnly = request.method in listOf("GET", "HEAD")
-        val media = Regex("/api/(stream/[^/]+|jobs/[^/]+/(stream|download|video)/[^/]+)")
-            .matches(request.url.encodedPath)
+        val media = isMedia(request.url.encodedPath)
         val primary = request.tag(ServerApi.RequestOwner::class.java)?.account
             ?: throw IOException("Missing playback account.")
         requirePrimary(primary)
@@ -102,6 +107,7 @@ internal class LanPlaybackRouter(
             val connection = chain.withConnectTimeout(1500, TimeUnit.MILLISECONDS)
             val response = (if (media) connection.withReadTimeout(3, TimeUnit.SECONDS) else connection)
                 .proceed(alternate)
+            if (media) DebugLog.verbose(DebugEvent.PLAYBACK_REQUEST_LAN, status = response.code)
             // Permission/PIN/validation errors are authoritative at the selected LAN address.
             if (response.isSuccessful || !readOnly || response.code in 400..499 && response.code != 401) {
                 try { requireCurrent(route) }

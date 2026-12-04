@@ -27,6 +27,7 @@ import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.ThreadPoolExecutor
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -54,6 +55,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.LooperMode
+import org.robolectric.util.ReflectionHelpers
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -113,6 +115,7 @@ class ServerMediaSourceTest {
 
     @Test fun videosRequiringConversionWaitFor202AndOriginalResponsesBeforeUsingHls(): Unit = runBlocking {
         val calls = AtomicInteger()
+        val phases = mutableListOf<VideoPreparation?>()
         val api = api {
             when (calls.incrementAndGet()) {
                 1 -> 202 to json("""{"status":"preparing"}""")
@@ -120,9 +123,10 @@ class ServerMediaSourceTest {
                 else -> 200 to manifest()
             }
         }
-        val playback = api.resolveVideoPlayback(account, "/api/stream/movie.ogv")
+        val playback = api.resolveVideoPlayback(account, "/api/stream/movie.ogv") { phases += it }
         assertEquals(3, calls.get())
         assertEquals(MimeTypes.APPLICATION_M3U8, playback.mimeType)
+        assertEquals(listOf(VideoPreparation.CHECKING, VideoPreparation.TRANSCODING, null), phases)
     }
 
     @Test fun streamableOriginalVideosStartAfterOnePreparationRequestWithoutWaitingForTranscoding(): Unit = runBlocking {
@@ -135,14 +139,52 @@ class ServerMediaSourceTest {
         }
         listOf("mp4", "M4V", "webm", "mov").forEachIndexed { index, extension ->
             val path = "/api/jobs/job/stream/clip.$extension?userId=owner&v=7"
-            val playback = api.resolveVideoPlayback(account, path)
+            val phases = mutableListOf<VideoPreparation?>()
+            val playback = api.resolveVideoPlayback(account, path) { phases += it }
             assertEquals(VideoPlayback(account.origin + path, null), playback)
+            assertEquals(listOf(VideoPreparation.CHECKING, null), phases)
             assertEquals("Playback must not poll for a completed transcode or download media", index + 1, seen.size)
         }
         seen.forEach {
             assertEquals("Bearer test", it.header("Authorization"))
             assertEquals("owner", it.url.queryParameter("userId"))
             assertEquals("7", it.url.queryParameter("v"))
+        }
+    }
+
+    @Test fun fullVideoDiagnosticsRecordPreparationHttpFailuresWithoutPrivateData() {
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        DebugLog.initialize(ApplicationProvider.getApplicationContext())
+        val writer = ReflectionHelpers.getField<ThreadPoolExecutor>(DebugLog, "writer")
+        try {
+            assertTrue(DebugLog.setEnabled(true, DebugLogMode.FULL))
+            writer.submit {}.get(5, TimeUnit.SECONDS)
+            assertTrue(DebugLog.clear())
+            val api = api { 404 to json("""{"error":"Song not found: private-title private-token"}""") }
+            assertThrows(ApiException::class.java) {
+                runBlocking { api.resolveVideoPlayback(account, "/api/stream/private-title.mp4?userId=private-owner&v=7") }
+            }
+            writer.submit {}.get(5, TimeUnit.SECONDS)
+            val text = DebugLog.read()
+            assertTrue(text.contains("VIDEO_PREPARATION_STARTED"))
+            assertTrue(text.contains("VIDEO_PREPARATION_RESPONSE status=404"))
+            assertTrue(text.contains("VIDEO_PREPARATION_FAILED status=404 exception=com.ssytdlp.app.ApiException"))
+            listOf("private-title", "private-token", "private-owner", account.origin, "Song not found")
+                .forEach { assertFalse(it, text.contains(it)) }
+
+            assertTrue(DebugLog.setEnabled(true, DebugLogMode.REACTIVE))
+            writer.submit {}.get(5, TimeUnit.SECONDS)
+            assertTrue(DebugLog.clear())
+            assertThrows(ApiException::class.java) {
+                runBlocking { api.resolveVideoPlayback(account, "/api/stream/private-title.mp4") }
+            }
+            writer.submit {}.get(5, TimeUnit.SECONDS)
+            assertFalse(DebugLog.read().contains("VIDEO_"))
+        } finally {
+            DebugLog.setEnabled(false)
+            writer.submit {}.get(5, TimeUnit.SECONDS)
+            DebugLog.clear()
+            Thread.setDefaultUncaughtExceptionHandler(previousHandler)
         }
     }
 
@@ -205,8 +247,14 @@ class ServerMediaSourceTest {
         val api = api { calls.incrementAndGet(); 200 to manifest() }
         val context = ApplicationProvider.getApplicationContext<Context>()
         val source = DataSource.Factory { throw AssertionError("HLS manifests must not use the persistent cache.") }
-        val player = ExoPlayer.Builder(context).setMediaSourceFactory(ServerMediaSourceFactory(source, api, account)).build()
         val track = Track("job", "movie.AVI", mediaType = "video", streamUrl = "/api/stream/movie.AVI")
+        val phases = mutableListOf<VideoPreparation?>()
+        val player = ExoPlayer.Builder(context).setMediaSourceFactory(ServerMediaSourceFactory(source, api, account,
+            onVideoPreparation = { item, phase ->
+                assertEquals(Looper.getMainLooper(), Looper.myLooper())
+                assertEquals(track, item.asTrack())
+                phases += phase
+            })).build()
         try {
             player.setMediaItem(track.toMediaItem(api))
             player.prepare()
@@ -216,6 +264,7 @@ class ServerMediaSourceTest {
             assertNull(player.playerError)
             assertTrue(calls.get() >= 2)
             assertEquals(track, player.currentMediaItem?.asTrack())
+            assertEquals(listOf(VideoPreparation.CHECKING, null), phases)
         } finally { player.release() }
     }
 

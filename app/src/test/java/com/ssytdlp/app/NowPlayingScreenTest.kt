@@ -130,6 +130,24 @@ class NowPlayingScreenTest {
         compose.onAllNodes(isSongHeading).assertCountEquals(0)
     }
 
+    @Test fun playerToolbarShowsLogViewerOnlyWhileDebugLoggingIsEnabled() {
+        compose.runOnIdle { assertTrue(DebugLog.setEnabled(false)) }
+        try {
+            compose.setContent { MusicTheme { NowPlayingScreen(model, PlaybackState()) { _, _ -> } } }
+            compose.onNodeWithContentDescription("View debug log").assertDoesNotExist()
+            compose.runOnIdle { assertTrue(DebugLog.setEnabled(true)) }
+            compose.onNode(hasContentDescription("View debug log") and
+                hasAnyAncestor(hasTestTag("now-playing-top-bar"))).assertIsDisplayed().performClick()
+            compose.onNodeWithText("Debug log").assertIsDisplayed()
+            compose.onNodeWithText("Close").performClick()
+            compose.onNodeWithText("NOW PLAYING").assertIsDisplayed()
+            compose.runOnIdle { assertTrue(DebugLog.setEnabled(false)) }
+            compose.onNodeWithContentDescription("View debug log").assertDoesNotExist()
+        } finally {
+            DebugLog.setEnabled(false)
+        }
+    }
+
     @Test fun holdingLibraryAndQueueRowsOpensTheirExistingMenusWithoutPlaying() {
         val track = Track("source", "song.mp3", streamUrl = "/api/stream/song.mp3")
         val library = ReflectionHelpers.getField<MutableState<LibraryState>>(model, "library\$delegate")

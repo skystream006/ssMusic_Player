@@ -352,6 +352,7 @@ private fun NowPlayingTopBar(track: Track?, refreshEnabled: Boolean, onRefresh: 
                     style = if (track == null) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodySmall,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            DebugLogToolbarButton()
             ToolButton(Icons.Rounded.Refresh, "Refresh", enabled = refreshEnabled, onClick = onRefresh)
             ToolButton(Icons.Rounded.Settings, "Settings", onClick = onSettings)
             actions()
@@ -620,7 +621,10 @@ internal fun PlayerArtwork(state: PlaybackState, metadata: SongMetadata?, modifi
         if (track?.mediaType == "image") {
             PhotoPlayer(state, api, account, audioCache, controller, visualModifier)
         } else if (track?.mediaType == "video") key(track.key) {
-            VideoPlayerSurface(controller, state, visualModifier)
+            VideoPlayerSurface(controller, state, visualModifier) {
+                if (state.buffering && state.error == null)
+                    VideoLoadingIndicator(state.videoPreparation?.label ?: "Buffering video...")
+            }
         }
         else {
             val artworkModifier = visualModifier.absoluteOffset { IntOffset(artworkOffset().roundToInt(), 0) }
@@ -643,7 +647,8 @@ internal fun PlayerArtwork(state: PlaybackState, metadata: SongMetadata?, modifi
         })
         if (!metadata?.album.isNullOrBlank()) Text(metadata?.album.orEmpty(), style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
-        if (state.buffering) CircularProgressIndicator(Modifier.padding(12.dp).size(22.dp), strokeWidth = 2.dp)
+        if (state.buffering && track?.mediaType != "video")
+            CircularProgressIndicator(Modifier.padding(12.dp).size(22.dp), strokeWidth = 2.dp)
         if (state.error != null) Text(state.error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 12.dp))
         if (track?.noVocalsVersion != null) TextButton(onClick = onInstrumental) {
             Icon(Icons.Rounded.MicExternalOn, null); Spacer(Modifier.width(8.dp)); Text("Instrumental version")

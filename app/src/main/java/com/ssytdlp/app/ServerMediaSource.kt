@@ -5,11 +5,13 @@ import android.os.Looper
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.RendererCapabilities
@@ -44,6 +46,27 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 
 internal const val PHOTO_DURATION_MS = 10_000L
+internal const val VIDEO_PREPARATION_EXTRA = "videoPreparation"
+internal const val VIDEO_PREPARATION_MEDIA_ID_EXTRA = "videoPreparationMediaId"
+
+enum class VideoPreparation(val label: String) {
+    CHECKING("Checking video availability..."),
+    TRANSCODING("Waiting for server video transcoding...")
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun logVideoFailure(event: DebugEvent, error: Throwable) {
+    val causes = generateSequence(error) { it.cause }.take(8).toList()
+    causes.forEachIndexed { index, cause ->
+        val status = when (cause) {
+            is PlaybackException -> cause.errorCode
+            is HttpDataSource.InvalidResponseCodeException -> cause.responseCode
+            is ApiException -> cause.status
+            else -> null
+        }
+        DebugLog.verbose(if (index == 0) event else DebugEvent.VIDEO_FAILURE_CAUSE, status, cause)
+    }
+}
 
 internal fun photoMimeType(name: String): String? = when (name.substringAfterLast('.').lowercase()) {
     "jpg", "jpeg" -> "image/jpeg"
@@ -115,11 +138,14 @@ internal class ServerMediaSourceFactory(
     source: DataSource.Factory,
     private val api: ServerApi,
     private val account: Account?,
-    private val delegate: MediaSource.Factory = defaultPlayerSources(playerDataSources(source, api, account))
+    private val delegate: MediaSource.Factory = defaultPlayerSources(playerDataSources(source, api, account)),
+    private val onVideoPreparation: (MediaItem, VideoPreparation?) -> Unit = { _, _ -> }
 ) : MediaSource.Factory by delegate {
     override fun createMediaSource(mediaItem: MediaItem): MediaSource =
         if (mediaItem.asTrack()?.mediaType == "video") ResolvedVideoSource(mediaItem, delegate) {
-            api.resolveVideoPlayback(requireNotNull(account), requireNotNull(mediaItem.localConfiguration).uri.toString())
+            api.resolveVideoPlayback(requireNotNull(account), requireNotNull(mediaItem.localConfiguration).uri.toString()) { phase ->
+                withContext(Dispatchers.Main.immediate) { onVideoPreparation(mediaItem, phase) }
+            }
         } else delegate.createMediaSource(mediaItem)
 }
 
@@ -127,16 +153,31 @@ internal data class VideoPlayback(val url: String, val mimeType: String?)
 
 internal class VideoPlaybackException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
-internal suspend fun ServerApi.resolveVideoPlayback(owner: Account, stream: String): VideoPlayback =
+internal suspend fun ServerApi.resolveVideoPlayback(owner: Account, stream: String,
+    onPreparation: suspend (VideoPreparation?) -> Unit = {}): VideoPlayback = try {
     withContext(Dispatchers.IO) {
+        DebugLog.verbose(DebugEvent.VIDEO_PREPARATION_STARTED)
+        onPreparation(VideoPreparation.CHECKING)
         val original = ServerResource.resolve(owner.origin, stream)
         val adaptive = original.toHttpUrl().newBuilder().setQueryParameter("format", "hls").build()
-        withTimeoutOrNull(60 * 60_000L) {
+        var waiting = false
+        suspend fun waitingForTranscode() {
+            if (!waiting) {
+                waiting = true
+                DebugLog.verbose(DebugEvent.VIDEO_TRANSCODING_WAIT)
+                onPreparation(VideoPreparation.TRANSCODING)
+            }
+        }
+        val playback = withTimeoutOrNull(60 * 60_000L) {
             var resolved: VideoPlayback? = null
             while (resolved == null) {
                 requireActiveOwner(owner)
                 resolved = playbackCalls(owner).newCall(Request.Builder().url(adaptive).build()).awaitResponse().use { response ->
-                    if (response.code == 202) return@use null
+                    DebugLog.verbose(DebugEvent.VIDEO_PREPARATION_RESPONSE, status = response.code)
+                    if (response.code == 202) {
+                        waitingForTranscode()
+                        return@use null
+                    }
                     val type = response.body?.contentType()?.let { "${it.type}/${it.subtype}" }
                     if (type == "application/json") {
                         val body = response.body ?: throw IOException("Empty video playback response.")
@@ -151,12 +192,17 @@ internal suspend fun ServerApi.resolveVideoPlayback(owner: Account, stream: Stri
                             "original", "disabled" -> {
                                 val extension = original.toHttpUrl().encodedPath.substringAfterLast('.').lowercase()
                                 if (extension in setOf("avi", "mkv", "mpg", "mpeg", "ogv")) {
-                                    if (status == "original") return@use null
+                                    if (status == "original") {
+                                        waitingForTranscode()
+                                        return@use null
+                                    }
                                     throw IOException("This video format requires video caching. Ask an administrator to enable it.")
                                 }
                                 val path = detail["streamUrl"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
                                     ?: throw IOException("Missing video stream URL.")
-                                VideoPlayback(ServerResource.resolve(owner.origin, path), null)
+                                VideoPlayback(ServerResource.resolve(owner.origin, path), null).also {
+                                    DebugLog.verbose(DebugEvent.VIDEO_SOURCE_ORIGINAL)
+                                }
                             }
                             else -> throw IOException("Invalid video playback status.")
                         }
@@ -164,7 +210,9 @@ internal suspend fun ServerApi.resolveVideoPlayback(owner: Account, stream: Stri
                         if (!response.isSuccessful) throw ApiException(response.code, "Video preparation failed (${response.code}).")
                         if (type !in setOf("application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl"))
                             throw IOException("The server did not return an adaptive video stream.")
-                        VideoPlayback(adaptive.toString(), MimeTypes.APPLICATION_M3U8)
+                        VideoPlayback(adaptive.toString(), MimeTypes.APPLICATION_M3U8).also {
+                            DebugLog.verbose(DebugEvent.VIDEO_SOURCE_HLS)
+                        }
                     }
                 }
                 requireActiveOwner(owner)
@@ -172,7 +220,19 @@ internal suspend fun ServerApi.resolveVideoPlayback(owner: Account, stream: Stri
             }
             resolved
         } ?: throw IOException("Video preparation timed out. Retry playback.")
+        onPreparation(null)
+        playback
     }
+} catch (error: CancellationException) {
+    DebugLog.verbose(DebugEvent.VIDEO_PREPARATION_CANCELLED)
+    throw error
+} catch (error: IOException) {
+    logVideoFailure(DebugEvent.VIDEO_PREPARATION_FAILED, error)
+    throw error
+} catch (error: IllegalArgumentException) {
+    logVideoFailure(DebugEvent.VIDEO_PREPARATION_FAILED, error)
+    throw error
+}
 
 @androidx.annotation.OptIn(UnstableApi::class)
 private class ResolvedVideoSource(

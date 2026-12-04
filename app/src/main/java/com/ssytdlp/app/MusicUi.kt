@@ -574,6 +574,11 @@ private fun LibraryBrowserPane(model: MusicViewModel, modifier: Modifier = Modif
         val folder = entry.type == "folder"
         val expanded = folder && !entry.locked && entry.id in browsing.expandedFolders
         val active = model.library.selectedId == entry.id
+        val toggleFolder: () -> Unit = {
+            if (entry.locked) model.openFolderAccess(entry, unlock = true,
+                onUnlocked = { browsing.expandedFolders = browsing.expandedFolders + entry.id })
+            else browsing.toggleFolder(entry.id)
+        }
         ListItem(headlineContent = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             supportingContent = { Text(if (entry.type == "folder") {
                 (if (entry.locked) "Folder - Locked" else if (entry.isPrivate) "Folder - PIN unlocked" else "Folder") +
@@ -585,11 +590,7 @@ private fun LibraryBrowserPane(model: MusicViewModel, modifier: Modifier = Modif
               Row(verticalAlignment = Alignment.CenterVertically) {
                 if (folder) ToolButton(
                     if (expanded) Icons.Rounded.ExpandMore else Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    "${if (expanded) "Collapse" else "Expand"} ${entry.name}") {
-                    if (entry.locked) model.openFolderAccess(entry, unlock = true,
-                        onUnlocked = { browsing.expandedFolders = browsing.expandedFolders + entry.id })
-                    else browsing.toggleFolder(entry.id)
-                }
+                    "${if (expanded) "Collapse" else "Expand"} ${entry.name}", onClick = toggleFolder)
                 Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
                     if (entry.type == "folder") Icon(if (entry.locked) Icons.Rounded.Lock else Icons.Rounded.Folder, null)
                     else {
@@ -610,7 +611,8 @@ private fun LibraryBrowserPane(model: MusicViewModel, modifier: Modifier = Modif
                 selected = active
                 if (folder) stateDescription = if (expanded) "Expanded" else "Collapsed"
             }.clickable {
-                if (entry.locked) model.openFolderAccess(entry, unlock = true,
+                if (folder) toggleFolder()
+                else if (entry.locked) model.openFolderAccess(entry, unlock = true,
                     onUnlocked = { model.selectLibrary(entry.id); onSelect() })
                 else { model.selectLibrary(entry.id); onSelect() }
             })

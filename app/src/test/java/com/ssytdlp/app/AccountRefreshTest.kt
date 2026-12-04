@@ -143,6 +143,42 @@ class AccountRefreshTest {
     }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test fun videoPreparationIsPublishedToControllersAndClearedWhenTheQueueChanges() {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                MockResponse().setResponseCode(202).setHeader("Content-Type", "application/json")
+                    .setBody("""{"status":"preparing"}""")
+        }
+        val service = Robolectric.buildService(PlaybackService::class.java)
+        lateinit var session: androidx.media3.session.MediaLibraryService.MediaLibrarySession
+        val video = Track("job", "movie.avi", mediaType = "video", streamUrl = "/api/stream/movie.avi")
+        try {
+            compose.runOnUiThread {
+                sessions.save(account)
+                service.create()
+                val host = ControllerInfo.createTestOnlyControllerInfo("car", 1, 2, 0, 0, true, Bundle.EMPTY)
+                session = service.get().onGetSession(host)!!
+                session.player.setMediaItem(video.toMediaItem(application.api))
+                session.player.prepare()
+            }
+            waitFor {
+                session.sessionExtras.getString(VIDEO_PREPARATION_EXTRA) == VideoPreparation.TRANSCODING.name
+            }
+            compose.runOnIdle {
+                assertEquals(video.key, session.sessionExtras.getString(VIDEO_PREPARATION_MEDIA_ID_EXTRA))
+                assertTrue(session.player.playbackState == androidx.media3.common.Player.STATE_BUFFERING)
+                session.player.stop()
+                session.player.setMediaItem(video.copy(name = "next.mp3", mediaType = "audio").toMediaItem(application.api))
+            }
+            compose.runOnIdle {
+                assertNull(session.sessionExtras.getString(VIDEO_PREPARATION_EXTRA))
+            }
+        } finally {
+            compose.runOnUiThread { service.destroy() }
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     @Test fun folderRelockRebuildsThePlayerWithoutSavingOrRestoringTheRevokedQueue() {
         compose.runOnUiThread {
             sessions.save(account)

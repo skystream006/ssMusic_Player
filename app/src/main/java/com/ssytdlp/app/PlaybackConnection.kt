@@ -2,6 +2,7 @@ package com.ssytdlp.app
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.Bundle
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -22,7 +23,7 @@ data class PlaybackState(
     val index: Int = 0, val playing: Boolean = false, val buffering: Boolean = false,
     val position: Long = 0, val duration: Long = 0, val shuffle: Boolean = false,
     val repeat: Int = Player.REPEAT_MODE_OFF, val error: String? = null,
-    val speed: Float = 1f
+    val speed: Float = 1f, val videoPreparation: VideoPreparation? = null
 )
 
 class PlaybackConnection(
@@ -53,6 +54,9 @@ class PlaybackConnection(
         DebugLog.event(DebugEvent.PLAYBACK_CONNECTING)
         val connection = MediaController.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java)))
             .setListener(object : MediaController.Listener {
+                override fun onExtrasChanged(controller: MediaController, extras: Bundle) {
+                    if (this@PlaybackConnection.controller === controller) snapshot()
+                }
                 override fun onDisconnected(controller: MediaController) {
                     DebugLog.event(DebugEvent.PLAYBACK_DISCONNECTED)
                     if (this@PlaybackConnection.controller !== controller) return
@@ -156,7 +160,12 @@ class PlaybackConnection(
             player.currentMediaItemIndex, player.isPlaying, player.playbackState == Player.STATE_BUFFERING,
             player.currentPosition.coerceAtLeast(0), player.duration.coerceAtLeast(0), player.shuffleModeEnabled,
             player.repeatMode, if (player.playerError != null) mutableState.value.error else null,
-            player.playbackParameters.speed)
+            player.playbackParameters.speed,
+            player.sessionExtras.takeIf {
+                it.getString(VIDEO_PREPARATION_MEDIA_ID_EXTRA) == player.currentMediaItem?.mediaId
+            }?.getString(VIDEO_PREPARATION_EXTRA)?.let { phase ->
+                VideoPreparation.entries.firstOrNull { it.name == phase }
+            })
     }
 }
 
