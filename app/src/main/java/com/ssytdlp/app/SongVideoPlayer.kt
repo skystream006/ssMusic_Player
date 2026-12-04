@@ -58,12 +58,13 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.hls.HlsManifest
 import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import com.ssytdlp.app.core.Account
 import com.ssytdlp.app.core.ServerResource
@@ -115,6 +116,11 @@ internal fun synchronizeSongVideo(video: Player, state: PlaybackState, audio: Pl
     val speed = audio?.playbackParameters?.speed ?: state.speed
     if (video.playbackParameters.speed != speed) video.setPlaybackSpeed(speed)
     val end = video.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+    // The audio can seek past the part of a linked video that the server has encoded so far.
+    if (position >= end && video.hasGrowingVideoPlaylist) {
+        video.playWhenReady = false
+        return
+    }
     val target = position.coerceAtMost(end)
     if (video.currentPosition != target && (forceSeek || !playing || abs(video.currentPosition - target) > 200)) {
         video.seekTo(target)
@@ -123,26 +129,27 @@ internal fun synchronizeSongVideo(video: Player, state: PlaybackState, audio: Pl
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
-internal fun createSongVideoPlayer(context: Context, cache: AudioCache.Handle, account: Account, streamUrl: String): ExoPlayer {
+internal fun createSongVideoPlayer(context: Context, cache: AudioCache.Handle, api: ServerApi, account: Account,
+    streamUrl: String, onPreparation: (VideoPreparation?) -> Unit = {}): ExoPlayer {
     val url = ServerResource.resolve(account.origin, streamUrl)
+    val sources = ServerMediaSourceFactory(cache.factory, api, account, onVideoPreparation = { _, phase -> onPreparation(phase) })
     return ExoPlayer.Builder(context)
-        .setMediaSourceFactory(DefaultMediaSourceFactory(cache.factory))
+        .setMediaSourceFactory(sources)
         .build().apply {
             val video = this
             addListener(object : Player.Listener {
-                override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    if (isPlaying) cache.cacheCurrent(video.currentMediaItem?.localConfiguration?.uri, retry = true)
-                }
                 override fun onEvents(player: Player, events: Player.Events) {
-                    if (player.playWhenReady && player.playbackState != Player.STATE_IDLE) {
-                        cache.cacheCurrent(player.currentMediaItem?.localConfiguration?.uri)
+                    // Fill an original file, never the HLS entry point or an unresolved placeholder.
+                    if (player.playWhenReady && player.playbackState == Player.STATE_READY && video.currentManifest !is HlsManifest) {
+                        cache.cacheCurrent(player.currentMediaItem?.localConfiguration?.uri,
+                            retry = player.isPlaying && events.contains(Player.EVENT_IS_PLAYING_CHANGED))
                     }
                 }
             })
             volume = 0f
             trackSelectionParameters = trackSelectionParameters.buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()
-            setMediaItem(MediaItem.fromUri(url))
+            setMediaSource(sources.createVideoSource(MediaItem.fromUri(url), cachedOriginal = cache))
         }
 }
 
@@ -162,6 +169,8 @@ private fun rememberLinkedVideoFrame(state: PlaybackState, api: ServerApi?, acco
     var player by remember(api, owner, trackKey, streamUrl) { mutableStateOf<ExoPlayer?>(null) }
     var error by remember(api, owner, trackKey, streamUrl) { mutableStateOf<String?>(null) }
     var buffering by remember(api, owner, trackKey, streamUrl) { mutableStateOf(true) }
+    var preparation by remember(api, owner, trackKey, streamUrl) { mutableStateOf<VideoPreparation?>(null) }
+    var growingDuration by remember(api, owner, trackKey, streamUrl) { mutableLongStateOf(C.TIME_UNSET) }
     var attempt by remember(api, owner, trackKey, streamUrl) { mutableIntStateOf(0) }
     DisposableEffect(context, api, owner, trackKey, streamUrl, audio, cache, resumed, attempt) {
         if (!resumed) onDispose {}
@@ -169,9 +178,11 @@ private fun rememberLinkedVideoFrame(state: PlaybackState, api: ServerApi?, acco
             DebugLog.verbose(DebugEvent.VIDEO_LINKED_STARTED)
             error = null
             buffering = true
+            preparation = null
+            growingDuration = C.TIME_UNSET
             val videoCache = cache.acquire(owner, api.playbackCalls(owner))
             val instance = try {
-                createSongVideoPlayer(context, videoCache, owner, streamUrl)
+                createSongVideoPlayer(context, videoCache, api, owner, streamUrl) { preparation = it }
             } catch (failure: IllegalArgumentException) {
                 videoCache.close()
                 DebugLog.event(DebugEvent.PLAYBACK_FAILURE, error = failure)
@@ -187,6 +198,10 @@ private fun rememberLinkedVideoFrame(state: PlaybackState, api: ServerApi?, acco
                 }
             }
             val videoListener = object : Player.Listener {
+                override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                    growingDuration = instance?.takeIf { it.hasGrowingVideoPlaylist }?.duration ?: C.TIME_UNSET
+                    instance?.let { synchronizeSongVideo(it, latestState, audio) }
+                }
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     DebugLog.verbose(DebugEvent.VIDEO_PLAYBACK_STATE, status = playbackState)
                     buffering = playbackState == Player.STATE_BUFFERING
@@ -228,7 +243,11 @@ private fun rememberLinkedVideoFrame(state: PlaybackState, api: ServerApi?, acco
     SideEffect { player?.let { synchronizeSongVideo(it, state, audio) } }
     return { expanded, zoom ->
         VideoFrame(player, expanded, zoom)
-        if (resumed && buffering && error == null) VideoLoadingIndicator("Buffering song video...")
+        if (resumed && error == null) {
+            if (growingDuration > 0 && state.position >= growingDuration) VideoLoadingIndicator("Waiting for more video segments...")
+            else if (buffering) VideoLoadingIndicator(preparation?.label ?:
+                if (growingDuration > 0) VideoPreparation.GROWING.label else "Buffering song video...")
+        }
         error?.let {
             Column(Modifier.background(MaterialTheme.colorScheme.surface).padding(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {

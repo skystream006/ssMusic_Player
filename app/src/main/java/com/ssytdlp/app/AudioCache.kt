@@ -13,6 +13,7 @@ import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheEvictor
 import androidx.media3.datasource.cache.CacheSpan
 import androidx.media3.datasource.cache.CacheWriter
+import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -175,6 +176,22 @@ internal class AudioCache(
             return cacheCurrent(uri)
         }
 
+        private fun cacheKey(uri: Uri): String {
+            val key = digest(uri.toString())
+            return key + revisions.getString(key, "")
+        }
+
+        suspend fun isFullyCached(uri: Uri): Boolean = withContext(Dispatchers.IO) {
+            checkSession()
+            synchronized(this@AudioCache) {
+                checkActive()
+                val cache = entry?.cache ?: return@synchronized false
+                val key = cacheKey(uri)
+                val length = ContentMetadata.getContentLength(cache.getContentMetadata(key))
+                length > 0 && cache.isCached(key, 0, length)
+            }
+        }
+
         val factory = DataSource.Factory {
             object : DataSource {
                 private var reader: Reader? = null
@@ -291,10 +308,7 @@ internal class AudioCache(
                     .setUpstreamDataSourceFactory(remote)
                     .setCacheKeyFactory { spec ->
                         synchronized(this@AudioCache) {
-                            keys.getOrPut(spec.uri) {
-                                val key = digest(spec.uri.toString())
-                                key + revisions.getString(key, "")
-                            }
+                            keys.getOrPut(spec.uri) { cacheKey(spec.uri) }
                         }
                     }
                     // Playback must not hold a hole lock while buffering is paused: that would

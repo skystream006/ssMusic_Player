@@ -7,19 +7,25 @@ import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
-import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.RendererCapabilities
+import androidx.media3.exoplayer.hls.HlsDataSourceFactory
+import androidx.media3.exoplayer.hls.HlsManifest
+import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.hls.playlist.DefaultHlsPlaylistTracker
+import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
 import androidx.media3.exoplayer.image.BitmapFactoryImageDecoder
 import androidx.media3.exoplayer.image.ImageDecoder
 import androidx.media3.exoplayer.image.ImageDecoderException
 import androidx.media3.exoplayer.source.CompositeMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.ForwardingTimeline
 import androidx.media3.exoplayer.source.MediaPeriod
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.upstream.Allocator
@@ -42,17 +48,24 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.CacheControl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 
 internal const val PHOTO_DURATION_MS = 10_000L
 internal const val VIDEO_PREPARATION_EXTRA = "videoPreparation"
 internal const val VIDEO_PREPARATION_MEDIA_ID_EXTRA = "videoPreparationMediaId"
+private const val VIDEO_PREPARATION_TIMEOUT_MS = 60 * 60_000L
+private const val SERVER_HLS_SEGMENT_MS = 4_000L
 
 enum class VideoPreparation(val label: String) {
     CHECKING("Checking video availability..."),
-    TRANSCODING("Waiting for server video transcoding...")
+    TRANSCODING("Waiting for the first video segments..."),
+    GROWING("Buffering video while the server transcodes...")
 }
+
+internal val Player.hasGrowingVideoPlaylist: Boolean
+    get() = isCurrentMediaItemLive && isCurrentMediaItemDynamic
 
 @androidx.annotation.OptIn(UnstableApi::class)
 internal fun logVideoFailure(event: DebugEvent, error: Throwable) {
@@ -106,47 +119,40 @@ private fun defaultPlayerSources(source: DataSource.Factory): DefaultMediaSource
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
-private fun playerDataSources(cached: DataSource.Factory, api: ServerApi, account: Account?): DataSource.Factory {
-    if (account == null) return cached
-    val network = OkHttpDataSource.Factory(api.playbackCalls(account))
-    return DataSource.Factory {
-        object : DataSource {
-            private var source: DataSource? = null
-            private val listeners = mutableListOf<TransferListener>()
-            override fun addTransferListener(transferListener: TransferListener) { listeners.add(transferListener) }
-            override fun open(dataSpec: DataSpec): Long {
-                val uri = dataSpec.uri
-                val asset = uri.getQueryParameter("asset")
-                // Manifests can change at the same URL; segment URLs contain the server's content revision.
-                val manifest = uri.getQueryParameter("format") == "hls" && (asset == null || asset.endsWith(".m3u8"))
-                val opened = (if (manifest) network else cached).createDataSource()
-                source = opened
-                listeners.forEach(opened::addTransferListener)
-                return opened.open(dataSpec)
-            }
-            override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
-                requireNotNull(source).read(buffer, offset, length)
-            override fun getUri() = source?.uri
-            override fun getResponseHeaders(): Map<String, List<String>> = source?.responseHeaders.orEmpty()
-            override fun close() { source?.close(); source = null }
-        }
-    }
-}
-
-@androidx.annotation.OptIn(UnstableApi::class)
 internal class ServerMediaSourceFactory(
-    source: DataSource.Factory,
+    private val source: DataSource.Factory,
     private val api: ServerApi,
     private val account: Account?,
-    private val delegate: MediaSource.Factory = defaultPlayerSources(playerDataSources(source, api, account)),
+    private val delegate: MediaSource.Factory = defaultPlayerSources(source),
     private val onVideoPreparation: (MediaItem, VideoPreparation?) -> Unit = { _, _ -> }
 ) : MediaSource.Factory by delegate {
+    private val hls by lazy {
+        val network = OkHttpDataSource.Factory(api.playbackCalls(requireNotNull(account)))
+            .setCacheControl(CacheControl.FORCE_NETWORK)
+        // EVENT playlists grow at a stable URL. Only the revisioned media segments are immutable.
+        HlsMediaSource.Factory(HlsDataSourceFactory { type ->
+            (if (type == C.DATA_TYPE_MEDIA) source else network).createDataSource()
+        }).setPlaylistTrackerFactory { data, errors, parser, cmcd ->
+            // A slow encoder is not a stuck live broadcast. HTTP/encoder failures still use the normal error policy.
+            DefaultHlsPlaylistTracker(data, errors, parser, cmcd, VIDEO_PREPARATION_TIMEOUT_MS.toDouble() / SERVER_HLS_SEGMENT_MS)
+        }
+    }
+
     override fun createMediaSource(mediaItem: MediaItem): MediaSource =
-        if (mediaItem.asTrack()?.mediaType == "video") ResolvedVideoSource(mediaItem, delegate) {
-            api.resolveVideoPlayback(requireNotNull(account), requireNotNull(mediaItem.localConfiguration).uri.toString()) { phase ->
+        if (mediaItem.asTrack()?.mediaType == "video") createVideoSource(mediaItem) else delegate.createMediaSource(mediaItem)
+
+    fun createVideoSource(mediaItem: MediaItem, cachedOriginal: AudioCache.Handle? = null): MediaSource =
+        ResolvedVideoSource(mediaItem) {
+            val owner = requireNotNull(account)
+            val uri = requireNotNull(mediaItem.localConfiguration).uri
+            api.requireActiveOwner(owner)
+            if (cachedOriginal?.isFullyCached(uri) == true) return@ResolvedVideoSource delegate.createMediaSource(mediaItem)
+            val playback = api.resolveVideoPlayback(owner, uri.toString()) { phase ->
                 withContext(Dispatchers.Main.immediate) { onVideoPreparation(mediaItem, phase) }
             }
-        } else delegate.createMediaSource(mediaItem)
+            val factory = if (playback.mimeType == MimeTypes.APPLICATION_M3U8) hls else delegate
+            factory.createMediaSource(mediaItem.buildUpon().setUri(playback.url).setMimeType(playback.mimeType).build())
+        }
 }
 
 internal data class VideoPlayback(val url: String, val mimeType: String?)
@@ -168,13 +174,18 @@ internal suspend fun ServerApi.resolveVideoPlayback(owner: Account, stream: Stri
                 onPreparation(VideoPreparation.TRANSCODING)
             }
         }
-        val playback = withTimeoutOrNull(60 * 60_000L) {
+        val playback = withTimeoutOrNull(VIDEO_PREPARATION_TIMEOUT_MS) {
             var resolved: VideoPlayback? = null
             while (resolved == null) {
                 requireActiveOwner(owner)
-                resolved = playbackCalls(owner).newCall(Request.Builder().url(adaptive).build()).awaitResponse().use { response ->
+                var retryMs = 2_000L
+                val request = Request.Builder().url(adaptive).cacheControl(CacheControl.FORCE_NETWORK).build()
+                resolved = playbackCalls(owner).newCall(request).awaitResponse().use { response ->
                     DebugLog.verbose(DebugEvent.VIDEO_PREPARATION_RESPONSE, status = response.code)
                     if (response.code == 202) {
+                        response.header("Retry-After")?.toLongOrNull()?.let {
+                            retryMs = it.coerceIn(1, VIDEO_PREPARATION_TIMEOUT_MS / 1_000) * 1_000
+                        }
                         waitingForTranscode()
                         return@use null
                     }
@@ -216,7 +227,7 @@ internal suspend fun ServerApi.resolveVideoPlayback(owner: Account, stream: Stri
                     }
                 }
                 requireActiveOwner(owner)
-                if (resolved == null) delay(2_000)
+                if (resolved == null) delay(retryMs)
             }
             resolved
         } ?: throw IOException("Video preparation timed out. Retry playback.")
@@ -237,8 +248,7 @@ internal suspend fun ServerApi.resolveVideoPlayback(owner: Account, stream: Stri
 @androidx.annotation.OptIn(UnstableApi::class)
 private class ResolvedVideoSource(
     private val item: MediaItem,
-    private val factory: MediaSource.Factory,
-    private val resolve: suspend () -> VideoPlayback
+    private val resolve: suspend () -> MediaSource
 ) : CompositeMediaSource<Unit>() {
     private var scope: CoroutineScope? = null
     private var child: MediaSource? = null
@@ -251,9 +261,7 @@ private class ResolvedVideoSource(
         scope = CoroutineScope(Handler(requireNotNull(Looper.myLooper())).asCoroutineDispatcher()).also { worker ->
             worker.launch {
                 try {
-                    val playback = resolve()
-                    val source = factory.createMediaSource(item.buildUpon().setUri(playback.url)
-                        .setMimeType(playback.mimeType).build())
+                    val source = resolve()
                     child = source
                     prepareChildSource(Unit, source)
                 } catch (error: CancellationException) {
@@ -273,7 +281,15 @@ private class ResolvedVideoSource(
     }
 
     override fun onChildSourceInfoRefreshed(id: Unit, mediaSource: MediaSource, timeline: Timeline) {
-        refreshSourceInfo(timeline)
+        refreshSourceInfo(object : ForwardingTimeline(timeline) {
+            override fun getWindow(windowIndex: Int, window: Timeline.Window, defaultPositionProjectionUs: Long): Timeline.Window {
+                super.getWindow(windowIndex, window, defaultPositionProjectionUs)
+                // This is a library file, not a broadcast. ENDLIST drops the server's zero start offset.
+                if ((window.manifest as? HlsManifest)?.mediaPlaylist?.playlistType == HlsMediaPlaylist.PLAYLIST_TYPE_EVENT)
+                    window.defaultPositionUs = 0
+                return window
+            }
+        })
     }
 
     override fun createPeriod(id: MediaSource.MediaPeriodId, allocator: Allocator, startPositionUs: Long): MediaPeriod =

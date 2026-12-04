@@ -54,6 +54,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -76,12 +77,14 @@ class SongVideoPlayerTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val account = Account("https://music.example", User("owner"),
         Session("test", "2099-01-01T00:00:00Z"))
+    private val stream = "/api/jobs/source/video/song.mp3?v=2"
+    private fun original() = """{"status":"original","streamUrl":"$stream"}""".toResponseBody("application/json".toMediaType())
     private val api = ServerApi({ account }, {}, OkHttpClient.Builder().addInterceptor { chain ->
-        Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(404).message("Test response")
-            .body("Video unavailable".toResponseBody()).build()
+        val probe = chain.request().url.queryParameter("format") == "hls"
+        Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(if (probe) 200 else 404)
+            .message("Test response").body(if (probe) original() else "Video unavailable".toResponseBody()).build()
     }.build())
     private val track = Track("source", "song.mp3", streamUrl = "/api/jobs/source/stream/song.mp3")
-    private val stream = "/api/jobs/source/video/song.mp3?v=2"
     private lateinit var cache: AudioCache
     private val leases = mutableListOf<AudioCache.Handle>()
 
@@ -146,11 +149,13 @@ class SongVideoPlayerTest {
         }
         compose.onNodeWithText("Checking video availability...").assertIsDisplayed()
         compose.runOnIdle { state.value = state.value.copy(videoPreparation = VideoPreparation.TRANSCODING) }
-        compose.onNodeWithText("Waiting for server video transcoding...").assertIsDisplayed()
+        compose.onNodeWithText("Waiting for the first video segments...").assertIsDisplayed()
         compose.onNodeWithContentDescription("Expand video to full screen").performClick()
-        compose.onNodeWithText("Waiting for server video transcoding...").assertIsDisplayed()
+        compose.onNodeWithText("Waiting for the first video segments...").assertIsDisplayed()
+        compose.runOnIdle { state.value = state.value.copy(videoPreparation = VideoPreparation.GROWING) }
+        compose.onNodeWithText("Buffering video while the server transcodes...").assertIsDisplayed()
         compose.runOnIdle { state.value = state.value.copy(videoPreparation = null) }
-        compose.onNodeWithText("Waiting for server video transcoding...").assertDoesNotExist()
+        compose.onNodeWithText("Buffering video while the server transcodes...").assertDoesNotExist()
         compose.onNodeWithText("Buffering video...").assertIsDisplayed()
         compose.runOnIdle { state.value = state.value.copy(buffering = false) }
         compose.onNodeWithText("Buffering video...").assertDoesNotExist()
@@ -277,7 +282,7 @@ class SongVideoPlayerTest {
 
     @Test fun videoIsMutedAndTracksPauseBufferingSpeedAndSeeksWithinTheDriftThreshold() {
         compose.runOnUiThread {
-            val video = createSongVideoPlayer(compose.activity, lease(), account, stream)
+            val video = createSongVideoPlayer(compose.activity, lease(), api, account, stream)
             try {
                 assertEquals(0f, video.volume)
                 assertTrue(video.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_AUDIO))
@@ -309,7 +314,7 @@ class SongVideoPlayerTest {
     @Test fun synchronizationReadsTheLiveAudioClockAndNeverReplacesOrRestartsTheQueue() {
         compose.runOnUiThread {
             val audio = ExoPlayer.Builder(compose.activity).build()
-            val video = createSongVideoPlayer(compose.activity, lease(), account, stream)
+            val video = createSongVideoPlayer(compose.activity, lease(), api, account, stream)
             val next = track.copy(name = "next.mp3", streamUrl = "/api/jobs/source/stream/next.mp3")
             try {
                 audio.setMediaItems(listOf(track.toMediaItem(api), next.toMediaItem(api)))
@@ -459,7 +464,7 @@ class SongVideoPlayerTest {
         compose.runOnUiThread {
             listOf("https://other.example/api/video", "http://music.example/api/video", "/app-login").forEach {
                 assertThrows(IllegalArgumentException::class.java) {
-                    createSongVideoPlayer(compose.activity, lease(), account, it)
+                    createSongVideoPlayer(compose.activity, lease(), api, account, it)
                 }
             }
         }
@@ -673,6 +678,9 @@ class SongVideoPlayerTest {
         val requests = AtomicInteger()
         val videoApi = ServerApi({ account }, {}, OkHttpClient.Builder().addInterceptor { chain ->
             requests.incrementAndGet()
+            if (chain.request().url.queryParameter("format") == "hls")
+                return@addInterceptor Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(200).message("Original available").body(original()).build()
             val start = chain.request().header("Range")?.removePrefix("bytes=")?.substringBefore('-')?.toInt() ?: 0
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
                 .code(if (start == 0) 200 else 206).message("Video")
@@ -687,7 +695,10 @@ class SongVideoPlayerTest {
                     linkedStream = stream, api = videoApi, account = account, cache = cache)
             }
         }
-        compose.waitUntil(10_000) { runBlocking { cache.usedBytes() } == bytes.size.toLong() }
+        compose.waitUntil(10_000) {
+            compose.runOnIdle { assertNull(playerView().player?.playerError) }
+            runBlocking { cache.usedBytes() } == bytes.size.toLong()
+        }
         compose.runOnIdle { visible = false }
         compose.onNodeWithTag("linked-song-video").assertDoesNotExist()
         compose.waitUntil(5_000) {
