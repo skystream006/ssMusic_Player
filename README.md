@@ -66,16 +66,19 @@ Photos are downsampled to limit memory use; encoded files above 32 MiB cannot be
 Photos retain their authored orientation, including camera EXIF orientation, rather
 than being rotated to fit the screen.
 
-Videos use the server's compatible H.264/AAC adaptive stream when it is ready.
-MP4, M4V, WebM, and MOV start streaming the original file immediately when the
-server is still preparing its adaptive copy; playback does not wait for the full
-transcode or download. Codec support for original files depends on the device.
-OGV, MKV, AVI, MPG, and MPEG still wait for compatible server-side preparation;
-video caching and FFmpeg must be enabled on ssMusic_Server for these formats.
-If caching is disabled, only Android-compatible original videos can play.
-While a video loads, the player explains whether it is checking availability,
-waiting for server transcoding, or buffering. The same status appears in fullscreen;
-no estimated percentage is displayed.
+Standalone and linked song videos can play while ssMusic_Server is still
+transcoding. Once the first four-second H.264/AAC segments are ready, the player
+starts at the beginning and refreshes the HLS playlist as more segments arrive.
+For standalone videos the seek bar covers the encoded portion and grows to the
+full duration. If you seek the song past its linked video's available picture,
+the audio continues and the picture resynchronizes when that position is ready.
+
+If the server offers a compatible original (MP4, M4V, WebM, or MOV), playback
+can start immediately without switching streams mid-track. OGV, MKV, AVI, MPG,
+and MPEG require server video caching and FFmpeg. Older servers that only
+publish completed HLS renditions still work. While buffering, the player explains
+whether it is checking availability or waiting for video segments, including in
+fullscreen; it does not display an estimated percentage.
 For intermittent video failures, enable **Full** debug logging before retrying.
 It records preparation and media-request HTTP statuses, LAN versus primary routing,
 original versus adaptive stream selection, player states, and underlying exception
@@ -591,9 +594,11 @@ the saved state; a removed playlist falls back to All Music.
 The current track is also cached on this device, with a background download filling
 its remaining bytes once playback starts (not the rest of the queue). Reopening
 reuses those bytes, including seeks; interrupted downloads fetch only missing
-ranges. Linked song videos use the same persistent cache, filling only the
-selected video once playback starts. Their downloads stop when the video display
-closes or the app goes into the background; reopening reuses cached ranges.
+ranges. Linked song videos played as original files use the same persistent
+cache. A fully cached original can reopen without a network request. HLS playback
+fetches fresh playlists and requests individual segments instead of downloading
+the whole original. Closing the linked-video display or backgrounding the app
+releases its player and cancels outstanding preparation.
 Settings → Server → Offline cache size sets this device's
 shared audio/video cache limit: 32 (default), 64, 128, 256, or 512 MiB, or 1 or 2 GiB.
 The setting shows the current account's used cache space out of the selected limit,

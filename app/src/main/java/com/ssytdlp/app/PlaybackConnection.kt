@@ -155,7 +155,8 @@ class PlaybackConnection(
 
     private fun snapshot() {
         val player = controller ?: return
-        mutableState.value = PlaybackState(true, player.currentMediaItem?.asTrack(),
+        val track = player.currentMediaItem?.asTrack()
+        mutableState.value = PlaybackState(true, track,
             (0 until player.mediaItemCount).mapNotNull { player.getMediaItemAt(it).asTrack() },
             player.currentMediaItemIndex, player.isPlaying, player.playbackState == Player.STATE_BUFFERING,
             player.currentPosition.coerceAtLeast(0), player.duration.coerceAtLeast(0), player.shuffleModeEnabled,
@@ -165,7 +166,7 @@ class PlaybackConnection(
                 it.getString(VIDEO_PREPARATION_MEDIA_ID_EXTRA) == player.currentMediaItem?.mediaId
             }?.getString(VIDEO_PREPARATION_EXTRA)?.let { phase ->
                 VideoPreparation.entries.firstOrNull { it.name == phase }
-            })
+            } ?: VideoPreparation.GROWING.takeIf { track?.mediaType == "video" && player.hasGrowingVideoPlaylist })
     }
 }
 

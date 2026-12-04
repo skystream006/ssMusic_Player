@@ -7,9 +7,11 @@ import android.graphics.Color
 import android.os.Looper
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.PlaceholderDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.image.ImageDecoder
@@ -24,10 +26,13 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.Base64
 import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.ThreadPoolExecutor
+import java.util.zip.ZipInputStream
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -94,8 +99,8 @@ class ServerMediaSourceTest {
     }
 
     private fun json(body: String) = body.toResponseBody("application/json".toMediaType())
-    private fun manifest() = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-ENDLIST\n"
-        .toResponseBody("application/vnd.apple.mpegurl".toMediaType())
+    private fun manifest(text: String = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-ENDLIST\n") =
+        text.toResponseBody("application/vnd.apple.mpegurl".toMediaType())
 
     @Test fun allServerVideoExtensionsUseAuthenticatedAdaptivePlaybackAndKeepOwnerAndRevision(): Unit = runBlocking {
         val seen = Collections.synchronizedList(mutableListOf<Request>())
@@ -246,7 +251,7 @@ class ServerMediaSourceTest {
         val calls = AtomicInteger()
         val api = api { calls.incrementAndGet(); 200 to manifest() }
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val source = DataSource.Factory { throw AssertionError("HLS manifests must not use the persistent cache.") }
+        val source = PlaceholderDataSource.FACTORY // This playlist has no segments; no cache reader should be opened.
         val track = Track("job", "movie.AVI", mediaType = "video", streamUrl = "/api/stream/movie.AVI")
         val phases = mutableListOf<VideoPreparation?>()
         val player = ExoPlayer.Builder(context).setMediaSourceFactory(ServerMediaSourceFactory(source, api, account,
@@ -266,6 +271,152 @@ class ServerMediaSourceTest {
             assertEquals(track, player.currentMediaItem?.asTrack())
             assertEquals(listOf(VideoPreparation.CHECKING, null), phases)
         } finally { player.release() }
+    }
+
+    @Test fun standaloneVideoPlaysAndSeeksWhileTheEventPlaylistGrows() = checkGrowingVideo(linked = false)
+
+    @Test fun linkedVideoUsesTheScopedGrowingStreamInsteadOfDownloadingTheOriginal() = checkGrowingVideo(linked = true)
+
+    @Test fun rejectedSegmentIsAPlaybackErrorNotAnOriginalFileFallback() {
+        val seen = CopyOnWriteArrayList<Request>()
+        val path = "/api/stream/movie.mkv?userId=owner&v=7"
+        val asset = "$path&format=hls&asset=${"a".repeat(64)}%2F480p%2F"
+        val api = api { request ->
+            seen += request
+            when {
+                request.url.queryParameter("asset") == null ->
+                    200 to manifest("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=100000\n${asset}index.m3u8\n")
+                request.url.queryParameter("asset")!!.endsWith(".m3u8") ->
+                    200 to manifest("#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-START:TIME-OFFSET=0\n" +
+                        "#EXT-X-TARGETDURATION:4\n#EXTINF:4,\n${asset}segment-000000.ts\n")
+                else -> 403 to json("""{"error":"Access no longer granted"}""")
+            }
+        }
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val player = ExoPlayer.Builder(context).setMediaSourceFactory(ServerMediaSourceFactory(
+            OkHttpDataSource.Factory(api.playbackCalls(account)), api, account)).build()
+        try {
+            player.setMediaItem(Track("job", "movie.mkv", mediaType = "video", streamUrl = path).toMediaItem(api))
+            player.prepare()
+            waitUntil { player.playerError != null }
+            val http = generateSequence<Throwable>(requireNotNull(player.playerError)) { it.cause }
+                .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().first()
+            assertEquals(403, http.responseCode)
+            assertTrue(seen.all { it.url.queryParameter("format") == "hls" })
+        } finally { player.release() }
+    }
+
+    private fun checkGrowingVideo(linked: Boolean) {
+        val path = if (linked) "/api/jobs/job/video/song.mp3" else "/api/jobs/job/stream/movie.mkv"
+        val stream = "$path?userId=owner&v=7"
+        val revision = "a".repeat(64)
+        val renditions = listOf("480p", "original")
+        val published = AtomicInteger(4)
+        val completed = AtomicBoolean(false)
+        val probes = AtomicInteger()
+        val seen = CopyOnWriteArrayList<Request>()
+        // Five four-second, independently decodable H.264 segments of a synthetic 32x32 black frame.
+        val segments = ZipInputStream(requireNotNull(javaClass.getResourceAsStream("/hls/black-event.zip"))).use { zip ->
+            buildMap { while (true) { val entry = zip.nextEntry ?: break; put(entry.name, zip.readBytes()) } }
+        }
+        fun assetUrl(asset: String) = "$stream&format=hls&asset=$revision%2F${asset.replace("/", "%2F")}"
+        val api = api { request ->
+            seen += request
+            val asset = request.url.queryParameter("asset")
+            when {
+                request.url.encodedPath != path || request.url.queryParameter("format") != "hls" -> 404 to json("{}")
+                asset == null && probes.incrementAndGet() == 1 -> 202 to json("""{"status":"preparing"}""")
+                asset == null -> 200 to manifest(buildString {
+                    appendLine("#EXTM3U")
+                    renditions.forEachIndexed { index, name ->
+                        appendLine("#EXT-X-STREAM-INF:BANDWIDTH=${100000 * (index + 1)},RESOLUTION=32x32")
+                        appendLine(assetUrl("$name/index.m3u8"))
+                    }
+                })
+                !asset.startsWith("$revision/") -> 409 to json("""{"error":"Video changed"}""")
+                asset.endsWith("/index.m3u8") -> 200 to manifest(buildString {
+                    val final = completed.get()
+                    val rendition = asset.split('/')[1]
+                    appendLine("#EXTM3U")
+                    if (!final) appendLine("#EXT-X-START:TIME-OFFSET=0")
+                    appendLine("#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0")
+                    appendLine("#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-INDEPENDENT-SEGMENTS")
+                    segments.keys.sorted().take(published.get()).forEach {
+                        appendLine("#EXTINF:4.000,")
+                        appendLine(assetUrl("$rendition/$it"))
+                    }
+                    if (final) appendLine("#EXT-X-ENDLIST")
+                })
+                else -> 200 to segments.getValue(asset.substringAfterLast('/')).toResponseBody("video/mp2t".toMediaType())
+            }
+        }
+        val track = Track("job", "movie.mkv", mediaType = "video", streamUrl = stream)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val cache = AudioCache(context).apply { setAccount(account) }
+        val handle = cache.acquire(account, api.playbackCalls(account))
+        val phases = mutableListOf<VideoPreparation?>()
+        val player = if (linked) createSongVideoPlayer(context, handle, api, account, stream, phases::add)
+        else ExoPlayer.Builder(context).setMediaSourceFactory(ServerMediaSourceFactory(handle.factory, api, account,
+            onVideoPreparation = { _, phase -> phases += phase })).build().apply { setMediaItem(track.toMediaItem(api)) }
+        try {
+            player.prepare()
+            waitUntil { player.playerError != null || player.playbackState == Player.STATE_READY }
+            assertNull(player.playerError)
+            assertEquals(listOf(VideoPreparation.CHECKING, VideoPreparation.TRANSCODING, null), phases)
+            assertTrue(player.hasGrowingVideoPlaylist)
+            assertEquals(16_000L, player.duration)
+            assertEquals(0L, player.currentPosition)
+            assertEquals(0L, player.currentTimeline.getWindow(0, Timeline.Window()).defaultPositionMs)
+            assertTrue(player.isCurrentMediaItemSeekable)
+            assertTrue(seen.first { it.url.queryParameter("asset").orEmpty().endsWith(".ts") }
+                .url.queryParameter("asset")!!.endsWith("/segment-000000.ts"))
+            player.play()
+            waitUntil { player.playerError != null || player.isPlaying && player.currentPosition > 0 }
+            assertNull(player.playerError)
+            if (!linked) {
+                player.seekTo(15_900)
+                val reads = seen.count { it.url.queryParameter("asset").orEmpty().endsWith("index.m3u8") }
+                // Encoding a segment can take longer than a live broadcast's stuck-playlist timeout.
+                shadowOf(Looper.getMainLooper()).idleFor(20, TimeUnit.SECONDS)
+                waitUntil { player.playerError != null ||
+                    seen.count { it.url.queryParameter("asset").orEmpty().endsWith("index.m3u8") } > reads }
+                assertNull(player.playerError)
+            }
+            player.pause()
+            player.seekTo(7_000)
+            val audioAhead = PlaybackState(position = 17_000L, playing = true)
+            if (linked) {
+                synchronizeSongVideo(player, audioAhead, forceSeek = true)
+                assertFalse(player.playWhenReady)
+            }
+            published.incrementAndGet()
+            waitUntil { player.playerError != null || player.duration == 20_000L }
+            assertNull(player.playerError)
+            assertTrue(player.hasGrowingVideoPlaylist)
+            assertEquals(7_000L, player.currentPosition)
+            if (linked) {
+                synchronizeSongVideo(player, audioAhead, forceSeek = true)
+                assertTrue(player.playWhenReady)
+            } else {
+                player.seekTo(17_000)
+                player.play()
+            }
+            waitUntil { player.playerError != null || seen.any { it.url.queryParameter("asset").orEmpty().endsWith("/segment-000004.ts") } }
+            assertNull(player.playerError)
+            player.pause()
+            val position = player.currentPosition
+            completed.set(true)
+            waitUntil { player.playerError != null || !player.isCurrentMediaItemDynamic }
+            assertNull(player.playerError)
+            assertEquals(position, player.currentPosition)
+            player.seekToDefaultPosition()
+            assertEquals("Replay of a finished event must start at the beginning", 0L, player.currentPosition)
+            assertEquals(1, player.mediaItemCount)
+            if (linked) assertEquals(0f, player.volume, 0f) else assertEquals(track, player.currentMediaItem?.asTrack())
+            assertTrue(seen.all { it.url.encodedPath == path && it.url.queryParameter("format") == "hls" &&
+                it.url.queryParameter("userId") == "owner" && it.url.queryParameter("v") == "7" &&
+                it.header("Authorization") == "Bearer test" })
+        } finally { player.release(); handle.close(); cache.setAccount(null) }
     }
 
     @Test fun photoBytesReachTheImageRendererAndRetainTheMixedQueueAndDuration() {
