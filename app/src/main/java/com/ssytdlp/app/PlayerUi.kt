@@ -302,7 +302,10 @@ fun NowPlayingScreen(model: MusicViewModel, state: PlaybackState, onBack: () -> 
                         if (visibleTab == 0 && !landscape) rating()
                         PlayerTransport(state, model.playback::seek, model.playback::previous, model.playback::toggle,
                             model.playback::next, model.playback::shuffle, model.playback::repeat, compact = landscape,
-                            videoReadyEndMs = linkedVideoEnd.value)
+                            videoReadyEndMs = linkedVideoEnd.value,
+                            videoSeeking = state.track.mediaType == "video" ||
+                                visibleTab == 0 && model.playerDisplay == PlayerDisplay.VIDEO &&
+                                model.library.songVideo(state.track).available)
                     }
                 }
                 if (landscape) Column(Modifier.weight(0.35f).fillMaxHeight().testTag("now-playing-queue-pane")) {
@@ -356,7 +359,7 @@ private fun NowPlayingTopBar(track: Track?, refreshEnabled: Boolean, onRefresh: 
             }
             DebugLogToolbarButton()
             ToolButton(Icons.Rounded.Refresh, "Refresh", enabled = refreshEnabled, onClick = onRefresh)
-            ToolButton(Icons.Rounded.Settings, "Settings", onClick = onSettings)
+            SettingsToolbarButton(onSettings)
             actions()
         }
     }
@@ -762,7 +765,8 @@ private fun SeekRangeTrack(slider: SliderState, readyFraction: Float, openEnd: B
 
 @Composable
 fun PlayerTransport(state: PlaybackState, onSeek: (Long) -> Unit, previous: () -> Unit, toggle: () -> Unit,
-    next: () -> Unit, shuffle: () -> Unit, repeat: () -> Unit, compact: Boolean = false, videoReadyEndMs: Long? = null) {
+    next: () -> Unit, shuffle: () -> Unit, repeat: () -> Unit, compact: Boolean = false, videoReadyEndMs: Long? = null,
+    videoSeeking: Boolean = state.track?.mediaType == "video") {
     val preview = rememberSeekPreview(state)
     val position: @Composable () -> Unit = {
         BoxWithConstraints {
@@ -771,30 +775,42 @@ fun PlayerTransport(state: PlaybackState, onSeek: (Long) -> Unit, previous: () -
                 if (!inline) PlaybackSeekSlider(state, onSeek, Modifier, preview, videoReadyEndMs)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = if (inline) Arrangement.spacedBy(4.dp) else Arrangement.SpaceBetween) {
+                    if (videoSeeking) ShuffleButton(state.shuffle, shuffle)
                     Text(timestamp(preview.value?.toLong() ?: state.position), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (inline) PlaybackSeekSlider(state, onSeek, Modifier.weight(1f), preview, videoReadyEndMs)
                     Text(timestamp(state.seekBarDurationMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (videoSeeking) RepeatButton(state.repeat, repeat)
                 }
             }
         }
     }
     val controls: @Composable () -> Unit = {
-        Row(if (compact) Modifier else Modifier.fillMaxWidth().padding(top = 14.dp),
+        Row(if (compact && !videoSeeking) Modifier else Modifier.fillMaxWidth()
+            .padding(top = if (compact) 0.dp else 14.dp),
             horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            ShuffleButton(state.shuffle, shuffle)
+            if (!videoSeeking) ShuffleButton(state.shuffle, shuffle)
             ToolButton(Icons.Rounded.SkipPrevious, "Previous track", onClick = previous)
+            if (videoSeeking) ToolButton(Icons.Rounded.Replay10, "Seek back 10 seconds",
+                enabled = state.seekableEndMs != null) {
+                state.seekableEndMs?.let { onSeek((state.position - 10_000).coerceIn(0L, it)) }
+            }
             FilledIconButton(onClick = toggle, modifier = Modifier.size(if (compact) 48.dp else 64.dp), shape = CircleShape) {
                 Icon(if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (state.playing) "Pause" else "Play", Modifier.size(32.dp))
             }
+            if (videoSeeking) ToolButton(Icons.Rounded.Forward10, "Seek forward 10 seconds",
+                enabled = state.seekableEndMs != null) {
+                state.seekableEndMs?.let { onSeek((state.position + 10_000).coerceIn(0L, it)) }
+            }
             ToolButton(Icons.Rounded.SkipNext, "Next track", enabled = state.queue.size > 1, onClick = next)
-            RepeatButton(state.repeat, repeat)
+            if (!videoSeeking) RepeatButton(state.repeat, repeat)
         }
     }
-    if (compact) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+    if (compact && !videoSeeking) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.weight(1f)) { position() }
         controls()
-    } else Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 20.dp)) {
+    } else Column(Modifier.fillMaxWidth().padding(horizontal = if (videoSeeking) 4.dp else 24.dp)
+        .padding(bottom = if (compact) 0.dp else 20.dp)) {
         position()
         controls()
     }

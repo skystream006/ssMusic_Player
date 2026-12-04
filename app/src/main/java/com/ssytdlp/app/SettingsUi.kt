@@ -68,10 +68,15 @@ fun SettingsScreen(model: MusicViewModel, download: (String, String) -> Unit, on
     var destination by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(lifecycle, account.origin, account.user.id, account.session) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            model.refreshSettings()
-            while (true) {
-                delay(60_000)
-                model.refreshSettings(refreshDetails = false)
+            DebugLog.verbose(DebugEvent.SETTINGS_SCREEN_RESUMED)
+            try {
+                model.refreshSettings()
+                while (true) {
+                    delay(60_000)
+                    model.refreshSettings(refreshDetails = false)
+                }
+            } finally {
+                DebugLog.verbose(DebugEvent.SETTINGS_SCREEN_PAUSED)
             }
         }
     }

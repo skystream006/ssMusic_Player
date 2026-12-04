@@ -180,6 +180,57 @@ class DebugLogTest {
             compose.onNodeWithText("Debug log").assertDoesNotExist()
         }
 
+        @Test fun libraryToolbarRefreshAndSettingsReceiveTouchWithLoggingEnabled() {
+            var refreshes = 0
+            var settings = 0
+            showLogContent {
+                MusicTheme {
+                    LibraryTopBar(LibraryState(), true, {}, {}, { refreshes++ }, { settings++ })
+                }
+            }
+            for (enabled in listOf(false, true, false, true)) {
+                compose.runOnIdle { DebugLog.setEnabled(enabled) }
+                compose.onNodeWithContentDescription("Refresh").assertIsDisplayed().performTouchInput { click() }
+                compose.onNodeWithContentDescription("Settings").assertIsDisplayed().performTouchInput { click() }
+            }
+            compose.runOnIdle {
+                assertEquals(4, refreshes)
+                assertEquals(4, settings)
+            }
+        }
+
+        @Test fun settingsButtonRecordsVerboseTapWithoutLoggingInReactiveMode() {
+            var taps = 0
+            showLogContent { MusicTheme { MusicTopBar("Alex", true, {}, { taps++ }) } }
+            val writer = ReflectionHelpers.getField<ThreadPoolExecutor>(DebugLog, "writer")
+            for (mode in DebugLogMode.entries) {
+                compose.runOnIdle { assertTrue(DebugLog.setEnabled(true, mode)) }
+                writer.submit {}.get(5, TimeUnit.SECONDS)
+                assertTrue(DebugLog.clear())
+                compose.onNodeWithContentDescription("Settings").performTouchInput { click() }
+                writer.submit {}.get(5, TimeUnit.SECONDS)
+                assertEquals(mode == DebugLogMode.FULL, DebugLog.read().contains("SETTINGS_BUTTON_TAPPED"))
+            }
+            compose.runOnIdle { assertEquals(2, taps) }
+        }
+
+        @Test fun settingsToolbarRefreshAndSettingsReceiveTouchWithLoggingEnabled() {
+            var refreshes = 0
+            var settings = 0
+            showLogContent {
+                MusicTheme { MusicTopBar("Alex", true, { refreshes++ }, { settings++ }, {}) }
+            }
+            for (enabled in listOf(false, true, false, true)) {
+                compose.runOnIdle { DebugLog.setEnabled(enabled) }
+                compose.onNodeWithContentDescription("Refresh").assertIsDisplayed().performTouchInput { click() }
+                compose.onNodeWithContentDescription("Settings").assertIsDisplayed().performTouchInput { click() }
+            }
+            compose.runOnIdle {
+                assertEquals(4, refreshes)
+                assertEquals(4, settings)
+            }
+        }
+
         private fun showSettings() {
             showLogContent { MaterialTheme { DebugLogSettings() } }
         }
