@@ -936,14 +936,14 @@ class AccountRefreshTest {
         enqueueUser(account.user.copy(role = "admin"))
         server.enqueue(MockResponse().setBody("""{"running":false}"""))
         server.enqueue(MockResponse().setBody("""{"media":{"totalFiles":1}}"""))
-        model.pollSettings()
+        model.refreshSettings()
         assertNotNull(model.backup)
         assertNotNull(model.health)
         assertEquals(listOf("/api/auth/me", "/api/library/backup", "/api/health"), List(3) { takePath() })
 
         val shared = account.user.copy(role = "shared", sharedUserIds = listOf("owner"))
         enqueueUser(shared)
-        model.pollSettings()
+        model.refreshSettings(refreshDetails = false)
         assertEquals(shared, sessions.account.value!!.user)
         assertEquals("/api/auth/me", takePath())
         assertEquals(4, server.requestCount)
@@ -954,10 +954,35 @@ class AccountRefreshTest {
         enqueueUser(account.user)
         server.enqueue(MockResponse().setBody("{}"))
         server.enqueue(MockResponse().setBody("{}"))
-        model.pollSettings()
+        model.refreshSettings(refreshDetails = false)
         assertEquals(account.user, sessions.account.value!!.user)
         assertEquals(listOf("/api/auth/me", "/api/library/backup", "/api/health"), List(3) { takePath() })
         assertEquals(7, server.requestCount)
+    }
+
+    @Test fun periodicSettingsRefreshOnlyRequestsAccountAndBackupPollingStopsWhenComplete() = runBlocking {
+        val model = createModel()
+        sessions.save(account)
+        enqueueUser(account.user)
+        server.enqueue(MockResponse().setBody("""{"running":true}"""))
+        server.enqueue(MockResponse().setBody("""{"media":{"totalFiles":1}}"""))
+        model.refreshSettings()
+        repeat(3) { takePath() }
+        val health = model.health
+
+        enqueueUser(account.user.copy(name = "Updated"))
+        model.refreshSettings(refreshDetails = false)
+        assertEquals("/api/auth/me", takePath())
+        assertEquals(4, server.requestCount)
+        assertEquals(health, model.health)
+
+        server.enqueue(MockResponse().setBody("""{"running":false,"latest":{"songCount":12}}"""))
+        model.pollBackup()
+        assertEquals("/api/library/backup", takePath())
+        assertEquals(ApiJson.parseToJsonElement("""{"running":false,"latest":{"songCount":12}}"""), model.backup)
+        model.pollBackup()
+        assertEquals(5, server.requestCount)
+        assertNull(model.notice)
     }
 
     @Test fun legacyPorcelainIsOnlyReplacedOnExplicitThemeOrModeChanges() {

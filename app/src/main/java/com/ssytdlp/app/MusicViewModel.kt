@@ -777,16 +777,30 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
         sessions.updateUser(account, response.user)
     }
 
-    suspend fun pollSettings() { runAction {
+    suspend fun refreshSettings(refreshDetails: Boolean = true) { runAction {
+        val wasShared = sessions.account.value?.user?.isShared == true
         if (!refreshAccount()) return@runAction
         if (sessions.account.value?.user?.isShared == true) {
             backup = null
             health = null
             return@runAction
         }
-        backup = api.request("/api/library/backup").jsonObject
-        refreshHealth()
+        if (refreshDetails || wasShared) {
+            refreshBackup()
+            refreshHealth()
+        }
     } }
+
+    suspend fun pollBackup() { runAction {
+        if (backup?.get("running")?.jsonPrimitive?.booleanOrNull == true) refreshBackup()
+    } }
+
+    private suspend fun refreshBackup() {
+        val account = sessions.account.value ?: return
+        if (account.user.isShared) return
+        val result = api.request("/api/library/backup").jsonObject
+        if (sessions.account.value == account) backup = result
+    }
 
     private suspend fun refreshHealth() {
         val account = sessions.account.value ?: return

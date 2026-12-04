@@ -1,5 +1,7 @@
 package com.ssytdlp.app
 
+import android.app.Application
+import androidx.test.core.app.ApplicationProvider
 import com.ssytdlp.app.core.Account
 import com.ssytdlp.app.core.Session
 import com.ssytdlp.app.core.User
@@ -7,6 +9,7 @@ import java.io.IOException
 import java.net.InetAddress
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.ThreadPoolExecutor
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
@@ -21,7 +24,13 @@ import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
 class LanPlaybackTest {
     private lateinit var primary: MockWebServer
     private lateinit var lan: MockWebServer
@@ -75,6 +84,48 @@ class LanPlaybackTest {
             .apply { range?.let { header("Range", it) } }.build())
 
     private fun primaryResponse() { primary.enqueue(MockResponse().setBody("primary audio")) }
+
+    @Test fun `LAN selection logs only transitions while API statuses remain per request`() {
+        DebugLog.initialize(ApplicationProvider.getApplicationContext())
+        DebugLog.setEnabled(true, DebugLogMode.FULL)
+        val writer = ReflectionHelpers.getField<ThreadPoolExecutor>(DebugLog, "writer")
+        try {
+            writer.submit {}.get(5, TimeUnit.SECONDS)
+            DebugLog.clear()
+            fun lanRequest() {
+                lan.enqueue(MockResponse().setBody("LAN"))
+                call().execute().use { assertEquals("LAN", it.body!!.string()) }
+            }
+            repeat(2) { lanRequest() }
+            primary.enqueue(MockResponse().setBody("{}"))
+            call("/api/auth/me").execute().close()
+            account = account!!.copy(user = account!!.user.copy(name = "Updated"))
+            lanRequest()
+            writer.submit {}.get(5, TimeUnit.SECONDS)
+            assertEquals(1, DebugLog.read().lineSequence().count { it.contains("LAN_PLAYBACK_SELECTED") })
+            assertEquals(4, DebugLog.read().lineSequence().count { it.contains("API_STATUS") })
+
+            network = null
+            primaryResponse()
+            call().execute().close()
+            network = 1L
+            lanRequest()
+            network = 2L
+            lanRequest()
+            lan.enqueue(MockResponse().setResponseCode(503))
+            primaryResponse()
+            call().execute().close()
+            time = TimeUnit.SECONDS.toNanos(30)
+            repeat(2) { lanRequest() }
+            writer.submit {}.get(5, TimeUnit.SECONDS)
+            assertEquals(4, DebugLog.read().lineSequence().count { it.contains("LAN_PLAYBACK_SELECTED") })
+            assertEquals(10, DebugLog.read().lineSequence().count { it.contains("API_STATUS") })
+        } finally {
+            DebugLog.setEnabled(false)
+            writer.submit {}.get(5, TimeUnit.SECONDS)
+            DebugLog.clear()
+        }
+    }
 
     @Test fun `wifi playback uses separate LAN token while retaining canonical URI ranges and query`() {
         lan.enqueue(MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 5-7/8").setBody("LAN"))

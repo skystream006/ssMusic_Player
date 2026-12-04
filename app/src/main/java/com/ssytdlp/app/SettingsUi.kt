@@ -66,9 +66,23 @@ fun SettingsScreen(model: MusicViewModel, download: (String, String) -> Unit, on
     var schedule by remember { mutableStateOf(false) }
     var backupFormat by rememberSaveable { mutableStateOf("android") }
     var destination by rememberSaveable { mutableStateOf("") }
-    LaunchedEffect(lifecycle) {
+    LaunchedEffect(lifecycle, account.origin, account.user.id, account.session) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while (true) { model.pollSettings(); delay(5_000) }
+            model.refreshSettings()
+            while (true) {
+                delay(60_000)
+                model.refreshSettings(refreshDetails = false)
+            }
+        }
+    }
+    val backupRunning = model.backup?.get("running")?.jsonPrimitive?.booleanOrNull == true
+    LaunchedEffect(lifecycle, account.origin, account.user.id, account.session, showJobsAndBackup, backupRunning) {
+        if (!showJobsAndBackup || !backupRunning) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                delay(5_000)
+                model.pollBackup()
+            }
         }
     }
     SettingsLayout(primary = {

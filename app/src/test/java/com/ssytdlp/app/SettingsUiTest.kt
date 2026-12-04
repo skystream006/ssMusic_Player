@@ -38,6 +38,8 @@ import com.ssytdlp.app.core.User
 import com.ssytdlp.app.core.UserResponse
 import java.security.Provider
 import java.security.Security
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -45,6 +47,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.encodeToString
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
+import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
@@ -70,6 +73,46 @@ class SettingsUiTest {
 
     @Before fun setup() {
         compose.runOnUiThread { owner.lifecycle.currentState = Lifecycle.State.RESUMED }
+    }
+
+    @Test fun settingsRefreshesOnResumePollsPermissionsEveryMinuteAndOnlyPollsRunningBackups() {
+        val requests = Collections.synchronizedList(mutableListOf<String>())
+        val running = AtomicBoolean(false)
+        withSettingsModel(response = { request ->
+            val path = request.url.encodedPath
+            requests.add(path)
+            if (path == "/api/library/backup") """{"running":${running.get()}}""" else null
+        }) { model ->
+            showSettings(model)
+            resume()
+            compose.waitUntil(5_000) { requests.size == 3 && model.health != null }
+            compose.waitForIdle()
+            assertEquals(listOf("/api/auth/me", "/api/library/backup", "/api/health"), requests.toList())
+
+            compose.mainClock.advanceTimeBy(59_000)
+            compose.waitForIdle()
+            assertEquals(3, requests.size)
+            compose.mainClock.advanceTimeBy(1_500)
+            compose.waitUntil(5_000) { requests.size == 4 }
+            assertEquals("/api/auth/me", requests.last())
+
+            compose.runOnUiThread { owner.lifecycle.currentState = Lifecycle.State.STARTED }
+            compose.mainClock.advanceTimeBy(65_000)
+            assertEquals(4, requests.size)
+            running.set(true)
+            resume()
+            compose.waitUntil(5_000) { requests.size == 7 && model.backup?.get("running").toString() == "true" }
+            compose.waitForIdle()
+            running.set(false)
+            compose.mainClock.advanceTimeBy(5_000)
+            compose.waitUntil(5_000) { requests.size == 8 && model.backup?.get("running").toString() == "false" }
+            assertEquals("/api/library/backup", requests.last())
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(10_000)
+            compose.waitForIdle()
+            assertEquals(8, requests.size)
+            compose.runOnUiThread { owner.lifecycle.currentState = Lifecycle.State.STARTED }
+        }
     }
 
     @Test
@@ -1117,7 +1160,11 @@ class SettingsUiTest {
         }
     }
 
-    private fun withSettingsModel(role: String = "user", test: (MusicViewModel) -> Unit) {
+    private fun withSettingsModel(
+        role: String = "user",
+        response: (Request) -> String? = { null },
+        test: (MusicViewModel) -> Unit
+    ) {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val provider = object : Provider("SettingsLayoutTestKeyStore", 1.0, "Empty test session keystore") {}
         provider.put("KeyStore.AndroidKeyStore", Security.getProvider("SUN").getService("KeyStore", "JKS").className)
@@ -1128,7 +1175,7 @@ class SettingsUiTest {
             ReflectionHelpers.callInstanceMethod<Unit>(application, "attach", ClassParameter.from(Context::class.java, context))
             application.onCreate()
             val client = OkHttpClient.Builder().addInterceptor { chain ->
-                val body = if (chain.request().url.encodedPath == "/api/auth/me")
+                val body = response(chain.request()) ?: if (chain.request().url.encodedPath == "/api/auth/me")
                     ApiJson.encodeToString(UserResponse(application.sessions.account.value!!.user)) else "{}"
                 Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
                     .code(200).message("OK").body(body.toResponseBody()).build()

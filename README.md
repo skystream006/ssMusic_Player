@@ -19,6 +19,12 @@ toolbar and system Back buttons return to the Library, including after signing i
 The Library top bar uses the themed gradient, while the player top bar uses the
 flat app background.
 
+Settings refreshes account, backup, and server health details when opened or
+resumed. While Settings is visible, account permissions refresh once per minute;
+backup status refreshes every five seconds only while a backup is running.
+Diagnostic LAN-selection events record route changes rather than every request;
+API status events still record individual responses.
+
 ## Android Auto
 
 While parked, configure the server and sign in on the phone. Connect the phone
