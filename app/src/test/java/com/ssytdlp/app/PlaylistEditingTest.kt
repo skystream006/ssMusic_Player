@@ -197,7 +197,7 @@ class PlaylistEditingTest {
         compose.runOnUiThread { model.openFolderAccess(parentId = "parent") }
         compose.setContent { MusicTheme { FolderAccessEditor(model) } }
         compose.onNodeWithText("Folder name").performTextInput("Hidden folder")
-        compose.onNode(isToggleable()).performClick()
+        compose.onNodeWithTag("folder-pin-required").performClick()
         compose.onNodeWithText("PIN", substring = false).performTextInput("123456")
         compose.onNodeWithText("Confirm PIN").performTextInput("654321")
         compose.onNodeWithText("Save folder").assertIsNotEnabled()
@@ -230,6 +230,108 @@ class PlaylistEditingTest {
         assertTrue(application.sessions.libraryAccess.value > 0)
         assertEquals("DELETE", requests.single().method)
         assertEquals("Connection interrupted", model.notice)
+    }
+
+    @Config(qualifiers = "w320dp-h800dp")
+    @Test fun newTertiaryOnlyFolderDoesNotRequirePinOrAddressDiscovery() {
+        startModel { request ->
+            if (request.url.encodedPath == "/api/library/entries") 200 to ApiJson.encodeToString(catalog.get())
+            else null
+        }
+        compose.runOnUiThread { model.openFolderAccess(parentId = "parent") }
+        compose.setContent { MusicTheme { FolderAccessEditor(model) } }
+        compose.onNodeWithText("Folder name").performTextInput("LAN collection")
+        compose.onNodeWithTag("folder-tertiary").performScrollTo().performClick()
+        compose.onNodeWithTag("folder-pin-required").assertIsOff()
+        compose.onNodeWithText("PIN", substring = false).assertDoesNotExist()
+        compose.onNodeWithText("Save folder").assertIsEnabled().performClick()
+        waitFor { !model.busy && model.folderAccessTarget == null }
+        val payload = body(requests.single { it.method == "POST" })
+        assertEquals("create-folder", payload.getValue("action").jsonPrimitive.content)
+        assertEquals("parent", payload.getValue("parentId").jsonPrimitive.content)
+        assertEquals(7, payload.getValue("version").jsonPrimitive.int)
+        assertTrue(payload.getValue("tertiaryOnly").jsonPrimitive.boolean)
+        assertFalse(payload.getValue("private").jsonPrimitive.boolean)
+        assertFalse(payload.containsKey("pin"))
+        assertTrue(model.notice.orEmpty().contains("tertiary address"))
+        assertTrue(application.sessions.libraryAccess.value > 0)
+        assertTrue(requests.none { it.url.encodedPath.contains("/api/auth/") })
+    }
+
+    @Config(qualifiers = "w320dp-h800dp")
+    @Test fun enablingFolderTertiaryAccessAcceptsHiddenDescendantsAndClearsDeliveredMedia() {
+        startModel { request ->
+            if (request.url.encodedPath == "/api/library/entries") {
+                catalog.set(catalog.get().copy(entries = listOf(entry)))
+                200 to ApiJson.encodeToString(catalog.get())
+            } else null
+        }
+        compose.runOnUiThread {
+            state.value = model.library.copy(selectedId = "parent").withAllTracks(TrackPage(files = reorderSongs()))
+            model.openFolderAccess(folders.first())
+        }
+        compose.setContent { MusicTheme { FolderAccessEditor(model) } }
+        compose.onNodeWithTag("folder-tertiary").performScrollTo().performClick()
+        compose.onNodeWithText("Save folder").performClick()
+        waitFor { !model.busy && model.folderAccessTarget == null && !model.library.loading }
+        val payload = body(requests.single { it.method == "POST" })
+        assertTrue(payload.getValue("tertiaryOnly").jsonPrimitive.boolean)
+        assertEquals("parent", payload.getValue("id").jsonPrimitive.content)
+        assertFalse(model.library.library.entries.any { it.id == "parent" || it.id == "child" })
+        assertNull(model.library.selectedId)
+        assertTrue(model.library.ratings.isEmpty())
+        assertTrue(application.sessions.libraryAccess.value > 0)
+        assertTrue(model.notice.orEmpty().contains("tertiary address"))
+        assertNull(model.folderAccessError)
+    }
+
+    @Config(qualifiers = "w320dp-h800dp")
+    @Test fun existingTertiaryFolderCanRemovePinWithoutRemovingTertiaryRestrictionAndCanDisableRestriction() {
+        val folder = folders.first().copy(isPrivate = true, tertiaryOnly = true)
+        catalog.set(catalog.get().copy(entries = listOf(entry, folder)))
+        startModel { request ->
+            if (request.url.encodedPath == "/api/library/entries") 200 to ApiJson.encodeToString(catalog.get())
+            else null
+        }
+        compose.runOnUiThread { model.openFolderAccess(folder) }
+        compose.setContent { MusicTheme { FolderAccessEditor(model) } }
+        compose.onNodeWithTag("folder-tertiary").assertIsOn().assertIsEnabled()
+        compose.onNodeWithTag("folder-pin-required").performScrollTo().performClick()
+        compose.onNodeWithTag("folder-tertiary").assertIsOn().assertIsEnabled()
+        compose.onNodeWithText("Save folder").performClick()
+        waitFor { !model.busy && model.folderAccessTarget == null }
+        var payload = body(requests.single { it.method == "POST" })
+        assertFalse(payload.getValue("private").jsonPrimitive.boolean)
+        assertFalse(payload.containsKey("tertiaryOnly"))
+
+        requests.clear()
+        compose.runOnUiThread { model.openFolderAccess(folder.copy(isPrivate = false)) }
+        compose.onNodeWithTag("folder-tertiary").performScrollTo().performClick()
+        compose.onNodeWithText("Save folder").performClick()
+        waitFor { !model.busy && model.folderAccessTarget == null }
+        payload = body(requests.single { it.method == "POST" })
+        assertFalse(payload.getValue("tertiaryOnly").jsonPrimitive.boolean)
+        assertFalse(payload.containsKey("pin"))
+    }
+
+    @Test fun rejectedFolderTertiaryChangeKeepsEditorErrorAndRevokesDeliveredMedia() {
+        startModel { request ->
+            if (request.url.encodedPath == "/api/library/entries")
+                400 to """{"error":"Tertiary Access Only requires a configured tertiary address."}"""
+            else null
+        }
+        compose.runOnUiThread {
+            state.value = model.library.withAllTracks(TrackPage(files = reorderSongs()))
+            model.openFolderAccess(folders.first())
+            model.saveFolderAccess("Collection", false, "", tertiaryOnly = true)
+        }
+        waitFor { !model.busy }
+        assertNotNull(model.folderAccessTarget)
+        assertEquals("Tertiary Access Only requires a configured tertiary address.", model.folderAccessError)
+        assertTrue(model.library.tracks.files.isEmpty())
+        assertTrue(model.library.library.entries.isEmpty())
+        assertTrue(application.sessions.libraryAccess.value > 0)
+        assertEquals(1, requests.count { it.method == "POST" })
     }
 
     @Test fun tertiaryOnlyPrivacyNeedsNoAddressSetupAndAcceptsAHiddenPlaylistAfterSaving() {

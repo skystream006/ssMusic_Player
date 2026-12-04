@@ -576,7 +576,8 @@ private fun LibraryBrowserPane(model: MusicViewModel, modifier: Modifier = Modif
         val active = model.library.selectedId == entry.id
         ListItem(headlineContent = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             supportingContent = { Text(if (entry.type == "folder") {
-                if (entry.locked) "Folder - Locked" else if (entry.isPrivate) "Folder - PIN unlocked" else "Folder"
+                (if (entry.locked) "Folder - Locked" else if (entry.isPrivate) "Folder - PIN unlocked" else "Folder") +
+                    if (entry.tertiaryOnly) " · Tertiary only" else ""
             } else "${playlist?.songCount ?: 0} tracks" +
                 if (playlist?.tertiaryOnly == true) " · Private · Tertiary only"
                 else if (playlist?.isPrivate == true) " · Private" else "") },

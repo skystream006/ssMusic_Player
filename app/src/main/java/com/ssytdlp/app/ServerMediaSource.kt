@@ -147,12 +147,13 @@ internal suspend fun ServerApi.resolveVideoPlayback(owner: Account, stream: Stri
                             ?: throw IOException("Invalid video playback response.")
                         if (!response.isSuccessful) throw ApiException(response.code,
                             detail["error"]?.jsonPrimitive?.content ?: "Video preparation failed (${response.code}).")
-                        when (detail["status"]?.jsonPrimitive?.content) {
-                            "original" -> null // Wait for compatible H.264/AAC renditions, not the original container.
-                            "disabled" -> {
+                        when (val status = detail["status"]?.jsonPrimitive?.content) {
+                            "original", "disabled" -> {
                                 val extension = original.toHttpUrl().encodedPath.substringAfterLast('.').lowercase()
-                                if (extension in setOf("avi", "mkv", "mpg", "mpeg", "ogv"))
+                                if (extension in setOf("avi", "mkv", "mpg", "mpeg", "ogv")) {
+                                    if (status == "original") return@use null
                                     throw IOException("This video format requires video caching. Ask an administrator to enable it.")
+                                }
                                 val path = detail["streamUrl"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
                                     ?: throw IOException("Missing video stream URL.")
                                 VideoPlayback(ServerResource.resolve(owner.origin, path), null)

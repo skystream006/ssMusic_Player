@@ -110,7 +110,7 @@ class ServerMediaSourceTest {
         }
     }
 
-    @Test fun videoPreparationWaitsFor202AndOriginalResponsesBeforeUsingHls(): Unit = runBlocking {
+    @Test fun videosRequiringConversionWaitFor202AndOriginalResponsesBeforeUsingHls(): Unit = runBlocking {
         val calls = AtomicInteger()
         val api = api {
             when (calls.incrementAndGet()) {
@@ -122,6 +122,43 @@ class ServerMediaSourceTest {
         val playback = api.resolveVideoPlayback(account, "/api/stream/movie.ogv")
         assertEquals(3, calls.get())
         assertEquals(MimeTypes.APPLICATION_M3U8, playback.mimeType)
+    }
+
+    @Test fun streamableOriginalVideosStartAfterOnePreparationRequestWithoutWaitingForTranscoding(): Unit = runBlocking {
+        val seen = Collections.synchronizedList(mutableListOf<Request>())
+        val api = api { request ->
+            seen += request
+            assertEquals("hls", request.url.queryParameter("format"))
+            val path = request.url.newBuilder().removeAllQueryParameters("format").build().toString()
+            200 to json("""{"status":"original","streamUrl":"$path"}""")
+        }
+        listOf("mp4", "M4V", "webm", "mov").forEachIndexed { index, extension ->
+            val path = "/api/jobs/job/stream/clip.$extension?userId=owner&v=7"
+            val playback = api.resolveVideoPlayback(account, path)
+            assertEquals(VideoPlayback(account.origin + path, null), playback)
+            assertEquals("Playback must not poll for a completed transcode or download media", index + 1, seen.size)
+        }
+        seen.forEach {
+            assertEquals("Bearer test", it.header("Authorization"))
+            assertEquals("owner", it.url.queryParameter("userId"))
+            assertEquals("7", it.url.queryParameter("v"))
+        }
+    }
+
+    @Test fun originalStreamResponsesMustContainAValidSameServerUrl(): Unit = runBlocking {
+        for (detail in listOf(
+            """{"status":"original"}""",
+            """{"status":"original","streamUrl":""}"""
+        )) {
+            val api = api { 200 to json(detail) }
+            assertThrows(IOException::class.java) {
+                runBlocking { api.resolveVideoPlayback(account, "/api/stream/movie.mp4") }
+            }
+        }
+        val foreign = api { 200 to json("""{"status":"original","streamUrl":"https://other.example/movie.mp4"}""") }
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking { foreign.resolveVideoPlayback(account, "/api/stream/movie.mp4") }
+        }
     }
 
     @Test fun disabledCachingAndPreparationFailuresAreNotPassedToTheMediaExtractor(): Unit = runBlocking {
