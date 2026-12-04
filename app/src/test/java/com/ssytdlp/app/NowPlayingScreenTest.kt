@@ -421,6 +421,39 @@ class NowPlayingScreenTest {
         compose.onNodeWithContentDescription("Refresh").assertIsEnabled()
     }
 
+    @Test
+    @Config(qualifiers = "w320dp-h800dp")
+    fun playerToolbarSettingsReceiveTouchWithLoggingEnabledAndRefreshBusy() {
+        val busy = ReflectionHelpers.getField<MutableState<Boolean>>(model, "busy\$delegate")
+        val track = Track("preview", "A long song title beside the toolbar actions.mp3")
+        var settings = 0
+        compose.runOnIdle { assertTrue(DebugLog.setEnabled(true)) }
+        try {
+            compose.setContent {
+                MusicTheme {
+                    NowPlayingScreen(model, PlaybackState(track = track, queue = listOf(track)),
+                        onSettings = { settings++ }) { _, _ -> }
+                }
+            }
+            compose.onNodeWithContentDescription("View debug log").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Refresh").assertIsDisplayed().assertIsEnabled()
+            compose.onNodeWithContentDescription("Settings").assertIsDisplayed().performTouchInput { click() }
+            compose.runOnIdle { busy.value = true }
+            compose.onNodeWithContentDescription("Refresh").assertIsNotEnabled()
+            compose.onNodeWithContentDescription("Settings").performTouchInput { click() }
+            compose.runOnIdle {
+                assertEquals(2, settings)
+                busy.value = false
+            }
+            compose.onNodeWithContentDescription("View debug log").performTouchInput { click() }
+            compose.onNodeWithText("Close").performClick()
+            compose.onNodeWithContentDescription("Settings").performTouchInput { click() }
+            compose.runOnIdle { assertEquals(3, settings) }
+        } finally {
+            DebugLog.setEnabled(false)
+        }
+    }
+
     @Test fun playerDisplayAndStylesRetainSelectionWithoutChangingPlayback() {
         val track = Track(jobId = "preview", name = "song.mp3")
         val playback = PlaybackState(track = track, queue = listOf(track), position = 42_000)

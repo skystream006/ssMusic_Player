@@ -77,7 +77,7 @@ fun MusicTopBar(userName: String, refreshEnabled: Boolean, onRefresh: () -> Unit
     }, actions = {
         DebugLogToolbarButton()
         ToolButton(Icons.Rounded.Refresh, "Refresh", enabled = refreshEnabled, onClick = onRefresh)
-        ToolButton(Icons.Rounded.Settings, "Settings", onClick = onSettings)
+        SettingsToolbarButton(onSettings)
     })
 }
 
@@ -119,7 +119,7 @@ fun LibraryTopBar(state: LibraryState, refreshEnabled: Boolean,
                     if (searchExpanded) closeSearch() else searchExpanded = true
                 }
                 ToolButton(Icons.Rounded.Refresh, "Refresh", enabled = refreshEnabled, onClick = onRefresh)
-                ToolButton(Icons.Rounded.Settings, "Settings", onClick = onSettings)
+                SettingsToolbarButton(onSettings)
             })
         if (searchExpanded) OutlinedTextField(state.search, onSearch, Modifier.fillMaxWidth().focusRequester(searchFocus)
             .windowInsetsPadding(windowInsets.only(WindowInsetsSides.Horizontal)).padding(start = 16.dp, end = 16.dp, bottom = 8.dp),

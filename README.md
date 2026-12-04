@@ -25,6 +25,8 @@ resumed. While Settings is visible, account permissions refresh once per minute;
 backup status refreshes every five seconds only while a backup is running.
 Diagnostic LAN-selection events record route changes rather than every request;
 API status events still record individual responses.
+Full debug logging also records Settings taps, navigation, screen resume/pause,
+and refresh outcomes without recording account or library content.
 When debug logging is enabled, the top toolbar shows a **View debug log** button
 in the Library, player, Settings, and Jobs. In the viewer, **Clear log** removes
 the saved entries without changing the logging setting. You can also refresh or
@@ -80,6 +82,14 @@ first segment, but seeking stays disabled until the playlist is seekable. If the
 duration is unknown, the growing bar spans the published portion with a faded end.
 For a linked video, the band shows how much picture is ready on the song's
 timeline. You can still seek the audio beyond it; the video catches up.
+
+Fullscreen video supports vertical swipes on the left for window brightness
+and on the right for media volume. At normal zoom, horizontal swipes seek
+(a full-width swipe represents two minutes), bounded by the available seek range.
+Pinch to zoom; when zoomed, dragging pans instead. Brightness changes apply only
+to the fullscreen window; media volume changes remain in effect after closing it.
+Video controls include 10-second backward/forward buttons beside Play/Pause,
+including when watching a linked song video.
 
 If the server offers a compatible original (MP4, M4V, WebM, or MOV), playback
 can start immediately without switching streams mid-track. OGV, MKV, AVI, MPG,

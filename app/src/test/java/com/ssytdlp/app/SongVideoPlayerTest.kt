@@ -2,6 +2,7 @@ package com.ssytdlp.app
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.media.AudioManager
 import android.view.TextureView
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
@@ -534,6 +535,94 @@ class SongVideoPlayerTest {
             compose.onNodeWithTag("fullscreen-video-controls").assertDoesNotExist()
             compose.runOnIdle { assertSame(video, playerView().player); assertFalse(video.isReleased) }
         } finally { compose.runOnUiThread { video.release() } }
+    }
+
+    @Test fun videoTenSecondButtonsBoundSeeksAndStayBesidePlayWithoutChangingAudioControls() {
+        val video = track.copy(mediaType = "video")
+        val state = mutableStateOf(PlaybackState(track = video, queue = listOf(video),
+            position = 5_000, duration = 60_000, sourceDurationMs = 180_000))
+        var target = -1L
+        compose.setContent {
+            MaterialTheme { PlayerTransport(state.value, { target = it }, {}, {}, {}, {}, {}) }
+        }
+        val back = compose.onNodeWithContentDescription("Seek back 10 seconds")
+        val forward = compose.onNodeWithContentDescription("Seek forward 10 seconds")
+        val play = compose.onNodeWithContentDescription("Play").fetchSemanticsNode().boundsInRoot
+        assertTrue(back.fetchSemanticsNode().boundsInRoot.right <= play.left)
+        assertTrue(forward.fetchSemanticsNode().boundsInRoot.left >= play.right)
+        back.performClick()
+        compose.runOnIdle { assertEquals(0L, target); state.value = state.value.copy(position = 55_000) }
+        forward.performClick()
+        compose.runOnIdle { assertEquals(60_000L, target); state.value = state.value.copy(isSeekable = false) }
+        back.assertIsNotEnabled()
+        forward.assertIsNotEnabled()
+        compose.runOnIdle { state.value = state.value.copy(track = track) }
+        back.assertDoesNotExist()
+        forward.assertDoesNotExist()
+    }
+
+    @Test fun fullscreenVideoSwipesAdjustWindowBrightnessMediaVolumeAndBoundedPosition() {
+        lateinit var video: ExoPlayer
+        val videoTrack = track.copy(mediaType = "video")
+        val audio = compose.activity.getSystemService(AudioManager::class.java)
+        val initialVolume = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        compose.runOnUiThread {
+            video = ExoPlayer.Builder(compose.activity).build()
+            video.setMediaItem(videoTrack.toMediaItem(api))
+            video.seekTo(20_000)
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, 1, 0)
+        }
+        try {
+            compose.setContent {
+                MaterialTheme {
+                    PlayerMediaSurface(video, PlaybackState(track = videoTrack, position = 20_000,
+                        duration = 60_000, sourceDurationMs = 180_000), Modifier.size(300.dp, 180.dp))
+                }
+            }
+            compose.onNodeWithContentDescription("Expand video to full screen").performClick()
+            compose.onNodeWithTag("fullscreen-video").assertIsDisplayed()
+            val window = ShadowDialog.getLatestDialog().window!!
+            compose.runOnIdle { window.attributes = window.attributes.apply { screenBrightness = 0.4f } }
+            compose.onNodeWithTag("video-zoom-surface").performTouchInput {
+                swipe(Offset(width * 0.25f, height * 0.6f), Offset(width * 0.25f, height * 0.3f))
+            }
+            compose.runOnIdle {
+                assertTrue(window.attributes.screenBrightness > 0.6f)
+                assertEquals(20_000L, video.currentPosition)
+            }
+            compose.onNodeWithTag("video-zoom-surface").performTouchInput {
+                swipe(Offset(width * 0.25f, height * 0.3f), Offset(width * 0.25f, height * 0.6f))
+            }
+            compose.runOnIdle { assertTrue(window.attributes.screenBrightness < 0.5f) }
+            compose.onNodeWithTag("video-zoom-surface").performTouchInput {
+                swipe(Offset(width * 0.75f, height * 0.6f), Offset(width * 0.75f, height * 0.3f))
+            }
+            val raisedVolume = compose.runOnIdle {
+                audio.getStreamVolume(AudioManager.STREAM_MUSIC).also { assertTrue(it > 1) }
+            }
+            compose.onNodeWithTag("video-zoom-surface").performTouchInput {
+                swipe(Offset(width * 0.75f, height * 0.3f), Offset(width * 0.75f, height * 0.6f))
+            }
+            compose.runOnIdle { assertTrue(audio.getStreamVolume(AudioManager.STREAM_MUSIC) < raisedVolume) }
+            compose.onNodeWithTag("video-zoom-surface").performTouchInput {
+                swipe(Offset(width * 0.2f, height * 0.5f), Offset(width * 0.8f, height * 0.5f))
+            }
+            compose.runOnIdle { assertEquals(60_000L, video.currentPosition) }
+            compose.onNodeWithTag("video-zoom-surface").performTouchInput {
+                swipe(Offset(width * 0.8f, height * 0.5f), Offset(width * 0.2f, height * 0.5f))
+            }
+            compose.runOnIdle {
+                assertEquals(0L, video.currentPosition)
+                assertEquals(1f, fullscreenPlayerView().scaleX, 0f)
+            }
+            compose.onNodeWithContentDescription("Exit full screen video").performClick()
+            compose.runOnIdle { assertEquals(-1f, window.attributes.screenBrightness, 0f) }
+        } finally {
+            compose.runOnUiThread {
+                video.release()
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC, initialVolume, 0)
+            }
+        }
     }
 
     @Test fun linkedPictureReportsItsPublishedRangeOnTheSongSeekBarInBothViews() {

@@ -1076,6 +1076,35 @@ class AccountRefreshTest {
         assertNull(model.notice)
     }
 
+    @Test fun fullLoggingDistinguishesSuccessfulAndFailedSettingsRefreshes() = runBlocking {
+        val model = createModel()
+        sessions.save(account)
+        val writer = ReflectionHelpers.getField<java.util.concurrent.ThreadPoolExecutor>(DebugLog, "writer")
+        assertTrue(DebugLog.setEnabled(true, DebugLogMode.FULL))
+        try {
+            writer.submit {}.get(5, TimeUnit.SECONDS)
+            assertTrue(DebugLog.clear())
+            enqueueUser(account.user)
+            model.refreshSettings(refreshDetails = false)
+            writer.submit {}.get(5, TimeUnit.SECONDS)
+            assertTrue(DebugLog.read().contains("SETTINGS_REFRESH_STARTED status=0"))
+            assertTrue(DebugLog.read().contains("SETTINGS_REFRESH_COMPLETED"))
+            assertFalse(DebugLog.read().contains("SETTINGS_REFRESH_FAILED"))
+            assertTrue(DebugLog.clear())
+
+            server.enqueue(MockResponse().setResponseCode(503).setBody("""{"error":"Unavailable"}"""))
+            model.refreshSettings(refreshDetails = false)
+            writer.submit {}.get(5, TimeUnit.SECONDS)
+            assertTrue(DebugLog.read().contains("SETTINGS_REFRESH_FAILED"))
+            assertFalse(DebugLog.read().contains("SETTINGS_REFRESH_COMPLETED"))
+            assertNotNull(model.notice)
+        } finally {
+            DebugLog.setEnabled(false)
+            writer.submit {}.get(5, TimeUnit.SECONDS)
+            DebugLog.clear()
+        }
+    }
+
     @Test fun legacyPorcelainIsOnlyReplacedOnExplicitThemeOrModeChanges() {
         val saved = AtomicReference(Preferences(theme = "light", mode = "dark"))
         val model = startModel { request ->

@@ -323,12 +323,13 @@ internal fun PlayerMediaSurface(controls: Player?, state: PlaybackState, modifie
     }
     val content: @Composable BoxScope.(Boolean) -> Unit = { expanded ->
         Box(Modifier.matchParentSize().then(if (expanded)
-            Modifier.testTag("video-zoom-surface").pointerInput(zoomState) {
+            Modifier.testTag("video-zoom-surface").then(if (media == "video") Modifier else Modifier.pointerInput(zoomState) {
                 detectTransformGestures { centroid, pan, scale, _ ->
                     zoom = zoom.transform(scale, pan, centroid, viewportSize)
                 }
-            } else Modifier), contentAlignment = Alignment.Center) {
+            }) else Modifier), contentAlignment = Alignment.Center) {
             frame(expanded, zoom)
+            if (expanded && media == "video") FullscreenVideoGestures(controls, state, zoomState)
         }
         if (expanded && controls != null) {
             Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
@@ -343,7 +344,7 @@ internal fun PlayerMediaSurface(controls: Player?, state: PlaybackState, modifie
                     }, controls::seekToNextMediaItem,
                         { controls.shuffleModeEnabled = !controls.shuffleModeEnabled },
                         { controls.repeatMode = (controls.repeatMode + 1) % 3 }, compact = isLandscape(),
-                        videoReadyEndMs = linkedVideoEnd.value)
+                        videoReadyEndMs = linkedVideoEnd.value, videoSeeking = media == "video")
                 }
             }
         }

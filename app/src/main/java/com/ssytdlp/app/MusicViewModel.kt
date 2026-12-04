@@ -778,16 +778,21 @@ class MusicViewModel @JvmOverloads constructor(application: Application, private
     }
 
     suspend fun refreshSettings(refreshDetails: Boolean = true) { runAction {
-        val wasShared = sessions.account.value?.user?.isShared == true
-        if (!refreshAccount()) return@runAction
-        if (sessions.account.value?.user?.isShared == true) {
-            backup = null
-            health = null
-            return@runAction
-        }
-        if (refreshDetails || wasShared) {
-            refreshBackup()
-            refreshHealth()
+        DebugLog.verbose(DebugEvent.SETTINGS_REFRESH_STARTED, status = if (refreshDetails) 1 else 0)
+        try {
+            val wasShared = sessions.account.value?.user?.isShared == true
+            if (!refreshAccount()) return@runAction
+            if (sessions.account.value?.user?.isShared == true) {
+                backup = null
+                health = null
+            } else if (refreshDetails || wasShared) {
+                refreshBackup()
+                refreshHealth()
+            }
+            DebugLog.verbose(DebugEvent.SETTINGS_REFRESH_COMPLETED)
+        } catch (error: Exception) {
+            if (error !is CancellationException) DebugLog.verbose(DebugEvent.SETTINGS_REFRESH_FAILED, error = error)
+            throw error
         }
     } }
 

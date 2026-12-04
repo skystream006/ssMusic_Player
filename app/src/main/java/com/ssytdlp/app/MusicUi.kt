@@ -221,6 +221,7 @@ fun MusicApp(model: MusicViewModel, requestNotifications: () -> Unit) {
         if (model.notice == message) model.message(null)
     }
     val openSettings: () -> Unit = {
+        DebugLog.verbose(DebugEvent.SETTINGS_NAVIGATION_REQUESTED, status = screen)
         if (screen < 2 || playerExpanded && hasPlayer) settingsReturnPlayer = playerExpanded && hasPlayer
         playerExpanded = false
         screen = 2
@@ -770,6 +771,14 @@ fun TrackRow(track: Track, active: Boolean = false, enabled: Boolean = true, tra
                 horizontalArrangement = Arrangement.End, itemVerticalAlignment = Alignment.CenterVertically) { actions() }
             else Row(verticalAlignment = Alignment.CenterVertically) { actions() }
         }
+    }
+}
+
+@Composable
+internal fun SettingsToolbarButton(onClick: () -> Unit) {
+    ToolButton(Icons.Rounded.Settings, "Settings") {
+        DebugLog.verbose(DebugEvent.SETTINGS_BUTTON_TAPPED)
+        onClick()
     }
 }
 
