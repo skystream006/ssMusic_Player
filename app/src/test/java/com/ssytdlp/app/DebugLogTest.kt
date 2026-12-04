@@ -113,6 +113,53 @@ class DebugLogTest {
             compose.onNodeWithContentDescription("Debug logging").assertIsOn()
         }
 
+        @Test fun libraryToolbarLogButtonTracksBothLoggingModesAndOpensRefreshableLogs() {
+            compose.setContent {
+                MusicTheme { LibraryTopBar(LibraryState(), true, {}, {}, {}, {}) }
+            }
+            compose.onNodeWithContentDescription("View debug log").assertDoesNotExist()
+            for (mode in DebugLogMode.entries) {
+                compose.runOnIdle {
+                    assertTrue(DebugLog.setEnabled(true, mode))
+                    assertTrue(DebugLog.read().contains("LOGGING_ENABLED"))
+                }
+                compose.onNodeWithContentDescription("View debug log").assertIsDisplayed().performClick()
+                compose.onNodeWithText("Debug log").assertIsDisplayed()
+                compose.waitUntil(5_000) {
+                    shadowOf(Looper.getMainLooper()).idle()
+                    Snapshot.sendApplyNotifications()
+                    compose.onAllNodesWithText("LOGGING_ENABLED", substring = true)
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithText("Share snapshot").assertIsDisplayed().assertIsEnabled()
+                compose.runOnIdle { assertTrue(DebugLog.clear()) }
+                compose.onNodeWithText("Refresh").performClick()
+                compose.waitUntil(5_000) {
+                    shadowOf(Looper.getMainLooper()).idle()
+                    Snapshot.sendApplyNotifications()
+                    compose.onAllNodesWithText("No debug logs saved.").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithText("Close").performClick()
+                compose.onNodeWithText("Debug log").assertDoesNotExist()
+                compose.runOnIdle { assertTrue(DebugLog.setEnabled(false)) }
+                compose.onNodeWithContentDescription("View debug log").assertDoesNotExist()
+            }
+        }
+
+        @Test fun settingsAndJobsToolbarOpensLogWithoutNavigatingAndHidesItWhenDisabled() {
+            compose.runOnIdle { assertTrue(DebugLog.setEnabled(true)) }
+            compose.setContent { MusicTheme { MusicTopBar("Alex", true, {}, {}) } }
+            compose.onNodeWithContentDescription("View debug log").performClick()
+            compose.onNodeWithText("Debug log").assertIsDisplayed()
+            compose.runOnIdle { assertTrue(DebugLog.setEnabled(false)) }
+            compose.onNodeWithContentDescription("View debug log").assertDoesNotExist()
+            compose.onNodeWithText("Debug log").assertDoesNotExist()
+            compose.onNodeWithText("Alex's Music").assertIsDisplayed()
+            compose.runOnIdle { assertTrue(DebugLog.setEnabled(true)) }
+            compose.onNodeWithContentDescription("View debug log").assertIsDisplayed()
+            compose.onNodeWithText("Debug log").assertDoesNotExist()
+        }
+
         private fun showSettings() {
             compose.setContent { MaterialTheme { DebugLogSettings() } }
         }

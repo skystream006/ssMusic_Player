@@ -120,6 +120,12 @@ class LanPlaybackTest {
             writer.submit {}.get(5, TimeUnit.SECONDS)
             assertEquals(4, DebugLog.read().lineSequence().count { it.contains("LAN_PLAYBACK_SELECTED") })
             assertEquals(10, DebugLog.read().lineSequence().count { it.contains("API_STATUS") })
+            assertEquals(8, DebugLog.read().lineSequence().count { it.contains("PLAYBACK_REQUEST_LAN status=") })
+            assertEquals(2, DebugLog.read().lineSequence().count { it.contains("PLAYBACK_REQUEST_PRIMARY status=200") })
+            assertTrue(DebugLog.read().contains("PLAYBACK_REQUEST_LAN status=503"))
+            listOf(primaryToken, lanToken, account!!.origin, path).forEach {
+                assertFalse(it, DebugLog.read().contains(it))
+            }
         } finally {
             DebugLog.setEnabled(false)
             writer.submit {}.get(5, TimeUnit.SECONDS)

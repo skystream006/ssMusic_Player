@@ -17,7 +17,11 @@ enum class DebugEvent {
     UPDATE_CHECK_STARTED, UPDATE_CHECK_COMPLETED, UPDATE_DOWNLOAD_STARTED, UPDATE_DOWNLOAD_COMPLETED,
     UPDATE_PERMISSION_REQUIRED, UPDATE_INSTALL_REQUESTED, UPDATE_FAILURE,
     METADATA_REQUESTED, METADATA_DOWNLOAD, METADATA_JSON, METADATA_CONVERTED, METADATA_CACHE_HIT,
-    ARTWORK_DECODED, ARTWORK_CACHE_HIT, ARTWORK_DISPLAYED
+    ARTWORK_DECODED, ARTWORK_CACHE_HIT, ARTWORK_DISPLAYED,
+    VIDEO_PREPARATION_STARTED, VIDEO_PREPARATION_RESPONSE, VIDEO_TRANSCODING_WAIT,
+    VIDEO_SOURCE_ORIGINAL, VIDEO_SOURCE_HLS, VIDEO_PREPARATION_FAILED, VIDEO_PREPARATION_CANCELLED,
+    VIDEO_PLAYBACK_STATE, VIDEO_PLAYBACK_FAILED, VIDEO_FAILURE_CAUSE, VIDEO_LOAD_FAILED,
+    VIDEO_LINKED_STARTED, VIDEO_LINKED_STOPPED, PLAYBACK_REQUEST_LAN, PLAYBACK_REQUEST_PRIMARY
 }
 
 enum class DebugLogMode { FULL, REACTIVE }
@@ -60,6 +64,10 @@ object DebugLog {
         if (!logger.enabled) return
         val generation = logger.generation
         runCatching { writer.execute { logger.event(event, status, error, generation) } }
+    }
+
+    internal fun verbose(event: DebugEvent, status: Int? = null, error: Throwable? = null) {
+        if (mutableMode.value == DebugLogMode.FULL) event(event, status, error)
     }
 
     internal fun timing(event: DebugEvent, startedNanos: Long) {

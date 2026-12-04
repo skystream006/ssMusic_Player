@@ -63,10 +63,14 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import com.ssytdlp.app.core.Account
 import com.ssytdlp.app.core.ServerResource
+import java.io.IOException
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -157,6 +161,7 @@ internal fun SongVideoPlayer(state: PlaybackState, api: ServerApi?, account: Acc
     DisposableEffect(context, api, owner, trackKey, streamUrl, audio, cache, resumed, attempt) {
         if (!resumed) onDispose {}
         else {
+            DebugLog.verbose(DebugEvent.VIDEO_LINKED_STARTED)
             error = null
             buffering = true
             val videoCache = cache.acquire(owner, api.playbackCalls(owner))
@@ -165,6 +170,7 @@ internal fun SongVideoPlayer(state: PlaybackState, api: ServerApi?, account: Acc
             } catch (failure: IllegalArgumentException) {
                 videoCache.close()
                 DebugLog.event(DebugEvent.PLAYBACK_FAILURE, error = failure)
+                logVideoFailure(DebugEvent.VIDEO_PLAYBACK_FAILED, failure)
                 error = "The server returned an invalid song video stream. Song audio is unchanged."
                 null
             }
@@ -177,23 +183,32 @@ internal fun SongVideoPlayer(state: PlaybackState, api: ServerApi?, account: Acc
             }
             val videoListener = object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
+                    DebugLog.verbose(DebugEvent.VIDEO_PLAYBACK_STATE, status = playbackState)
                     buffering = playbackState == Player.STATE_BUFFERING
                     if (playbackState == Player.STATE_READY) instance?.let { synchronizeSongVideo(it, latestState, audio) }
                 }
                 override fun onPlayerError(failure: PlaybackException) {
                     DebugLog.event(DebugEvent.PLAYBACK_FAILURE, status = failure.errorCode, error = failure)
+                    logVideoFailure(DebugEvent.VIDEO_PLAYBACK_FAILED, failure)
                     error = "The song video could not be played. Song audio is unchanged."
                     instance?.pause()
                 }
             }
             player = instance
             instance?.let {
+                it.addAnalyticsListener(object : AnalyticsListener {
+                    override fun onLoadError(eventTime: AnalyticsListener.EventTime, loadEventInfo: LoadEventInfo,
+                        mediaLoadData: MediaLoadData, error: IOException, wasCanceled: Boolean) {
+                        if (!wasCanceled) logVideoFailure(DebugEvent.VIDEO_LOAD_FAILED, error)
+                    }
+                })
                 it.addListener(videoListener)
                 audio?.addListener(audioListener)
                 synchronizeSongVideo(it, latestState, audio, forceSeek = true)
                 it.prepare()
             }
             onDispose {
+                DebugLog.verbose(DebugEvent.VIDEO_LINKED_STOPPED)
                 audio?.removeListener(audioListener)
                 instance?.removeListener(videoListener)
                 player = null
@@ -208,7 +223,7 @@ internal fun SongVideoPlayer(state: PlaybackState, api: ServerApi?, account: Acc
     SideEffect { player?.let { synchronizeSongVideo(it, state, audio) } }
     key(api, owner, trackKey, streamUrl) {
         VideoPlayerSurface(player, state, modifier.testTag("linked-song-video"), controls = audio) {
-            if (resumed && buffering && error == null) CircularProgressIndicator(Modifier.size(32.dp))
+            if (resumed && buffering && error == null) VideoLoadingIndicator("Buffering song video...")
             error?.let {
                 Column(Modifier.background(MaterialTheme.colorScheme.surface).padding(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
@@ -217,6 +232,15 @@ internal fun SongVideoPlayer(state: PlaybackState, api: ServerApi?, account: Acc
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun VideoLoadingIndicator(message: String) {
+    Column(Modifier.background(MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)).padding(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        CircularProgressIndicator(Modifier.size(32.dp))
+        Text(message, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
     }
 }
 

@@ -1,15 +1,19 @@
 package com.ssytdlp.app
 
+import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -39,7 +43,7 @@ fun DebugLogSettings() {
     val scope = rememberCoroutineScope()
     val enabled by DebugLog.enabled.collectAsState()
     val mode by DebugLog.mode.collectAsState()
-    var log by remember { mutableStateOf<String?>(null) }
+    var showLog by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var choosingMode by remember { mutableStateOf(false) }
@@ -52,14 +56,6 @@ fun DebugLogSettings() {
             val saved = withContext(Dispatchers.IO) { DebugLog.setEnabled(true, selected) }
             message = if (saved) null else "Could not save the logging preference."
             busy = false
-        }
-    }
-
-    fun shareSnapshot(text: String) {
-        message = if (text.isEmpty()) "No debug logs saved." else {
-            runCatching {
-                context.startActivity(Intent.createChooser(DebugLog.shareIntent(text), "Share debug log"))
-            }.fold({ null }, { "No app available to share logs." })
         }
     }
 
@@ -83,17 +79,13 @@ fun DebugLogSettings() {
         Text("Turning this off stops collection. Saved logs remain until you clear them. Review before sharing.")
         FlowRow {
             TextButton(enabled = !busy, onClick = {
-                busy = true
-                scope.launch {
-                    log = withContext(Dispatchers.IO) { DebugLog.read() }
-                    busy = false
-                }
+                showLog = true
             }) { Text("View logs") }
             TextButton(enabled = !busy, onClick = {
                 busy = true
                 scope.launch {
                     val text = withContext(Dispatchers.IO) { DebugLog.read() }
-                    shareSnapshot(text)
+                    message = shareDebugSnapshot(context, text)
                     busy = false
                 }
             }) { Text("Share logs") }
@@ -101,7 +93,6 @@ fun DebugLogSettings() {
                 busy = true
                 scope.launch {
                     val cleared = withContext(Dispatchers.IO) { DebugLog.clear() }
-                    if (cleared) log = log?.let { "" }
                     message = if (cleared) "Debug logs cleared." else "Could not clear debug logs."
                     busy = false
                 }
@@ -121,18 +112,43 @@ fun DebugLogSettings() {
             dismissButton = { TextButton(onClick = { choosingMode = false }) { Text("Cancel") } }
         )
     }
-    log?.let { text ->
-        AlertDialog(
-            onDismissRequest = { log = null },
+    if (showLog) DebugLogDialog { showLog = false }
+}
+
+@Composable
+internal fun DebugLogToolbarButton() {
+    val enabled by DebugLog.enabled.collectAsState()
+    if (!enabled) return
+    var showLog by remember { mutableStateOf(false) }
+    ToolButton(Icons.Rounded.BugReport, "View debug log") { showLog = true }
+    if (showLog) DebugLogDialog { showLog = false }
+}
+
+@Composable
+private fun DebugLogDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var log by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(true) }
+    var message by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        log = withContext(Dispatchers.IO) { DebugLog.read() }
+        busy = false
+    }
+    AlertDialog(
+            onDismissRequest = onDismiss,
             title = { Text("Debug log") },
             text = {
-                SelectionContainer {
-                    Text(text.ifEmpty { "No debug logs saved." },
-                        Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
-                        style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                Column {
+                    SelectionContainer {
+                        Text(log?.ifEmpty { "No debug logs saved." } ?: "Loading logs...",
+                            Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
+                            style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                    }
+                    message?.let { Text(it) }
                 }
             },
-            confirmButton = { TextButton(onClick = { log = null }) { Text("Close") } },
+            confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
             dismissButton = {
                 TextButton(enabled = !busy, onClick = {
                     busy = true
@@ -141,8 +157,16 @@ fun DebugLogSettings() {
                         busy = false
                     }
                 }) { Text("Refresh") }
-                TextButton(onClick = { shareSnapshot(text) }) { Text("Share snapshot") }
+                TextButton(enabled = !busy, onClick = {
+                    log?.let { message = shareDebugSnapshot(context, it) }
+                }) { Text("Share snapshot") }
             }
         )
-    }
 }
+
+private fun shareDebugSnapshot(context: Context, text: String): String? =
+    if (text.isEmpty()) "No debug logs saved." else {
+        runCatching {
+            context.startActivity(Intent.createChooser(DebugLog.shareIntent(text), "Share debug log"))
+        }.fold({ null }, { "No app available to share logs." })
+    }

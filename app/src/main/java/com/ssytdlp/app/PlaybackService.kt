@@ -10,9 +10,13 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
@@ -25,6 +29,7 @@ import androidx.media3.session.DefaultMediaNotificationProvider
 import com.ssytdlp.app.core.Account
 import com.ssytdlp.app.core.ApiJson
 import com.ssytdlp.app.core.Track
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -124,8 +129,16 @@ class PlaybackService : MediaLibraryService() {
                     .setAudioProcessors(arrayOf(TeeAudioProcessor(app.audioLevels)))
                     .build()
         }
-        val player = ExoPlayer.Builder(this, renderers)
-            .setMediaSourceFactory(ServerMediaSourceFactory(source, app.api, account))
+        lateinit var player: ExoPlayer
+        player = ExoPlayer.Builder(this, renderers)
+            .setMediaSourceFactory(ServerMediaSourceFactory(source, app.api, account,
+                onVideoPreparation = { item, phase ->
+                    session?.takeIf { it.player === player && player.currentMediaItem?.mediaId == item.mediaId }
+                        ?.setSessionExtras(Bundle().apply {
+                            putString(VIDEO_PREPARATION_MEDIA_ID_EXTRA, item.mediaId)
+                            putString(VIDEO_PREPARATION_EXTRA, phase?.name)
+                        })
+                }))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -133,6 +146,17 @@ class PlaybackService : MediaLibraryService() {
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 cache?.cacheCurrent(null)
+                session?.takeIf { it.player === player }?.setSessionExtras(Bundle.EMPTY)
+            }
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (player.currentMediaItem?.asTrack()?.mediaType == "video") {
+                    DebugLog.verbose(DebugEvent.VIDEO_PLAYBACK_STATE, status = playbackState)
+                }
+            }
+            override fun onPlayerError(error: PlaybackException) {
+                if (player.currentMediaItem?.asTrack()?.mediaType == "video") {
+                    logVideoFailure(DebugEvent.VIDEO_PLAYBACK_FAILED, error)
+                }
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 playing.value = isPlaying
@@ -145,6 +169,13 @@ class PlaybackService : MediaLibraryService() {
                 if (player.playWhenReady && player.playbackState != Player.STATE_IDLE) {
                     cache?.cacheCurrent(player.cacheableUri())
                 }
+            }
+        })
+        player.addAnalyticsListener(object : AnalyticsListener {
+            override fun onLoadError(eventTime: AnalyticsListener.EventTime, loadEventInfo: LoadEventInfo,
+                mediaLoadData: MediaLoadData, error: IOException, wasCanceled: Boolean) {
+                if (!wasCanceled && player.currentMediaItem?.asTrack()?.mediaType == "video")
+                    logVideoFailure(DebugEvent.VIDEO_LOAD_FAILED, error)
             }
         })
         if (account != null) {

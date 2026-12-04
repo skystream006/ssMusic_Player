@@ -9,10 +9,11 @@ The phone's library browser shows the server's playlist covers: collages of up t
 four visible tracks. Folders keep their folder icon. If a cover is missing or
 the server doesn't supply one, the playlist keeps its music-list icon.
 
-Select a folder's name to list available media in that folder and its subfolders.
-Use the separate arrow to expand or collapse its playlists without changing the
-selection. Folder results follow the server's privacy visibility rules; PIN-locked
-folders require unlocking before their media can be listed.
+Tap a folder's name or arrow to expand or collapse its contents without changing
+the selection or closing the browser. PIN-locked folders prompt for unlocking
+before expanding. To list available media in a folder and its subfolders, choose
+**All music in this folder** from its menu. Folder results follow the server's
+privacy visibility rules.
 
 Settings returns to the player when it is still available; otherwise, both the
 toolbar and system Back buttons return to the Library, including after signing in again.
@@ -24,6 +25,9 @@ resumed. While Settings is visible, account permissions refresh once per minute;
 backup status refreshes every five seconds only while a backup is running.
 Diagnostic LAN-selection events record route changes rather than every request;
 API status events still record individual responses.
+When debug logging is enabled, the top toolbar shows a **View debug log** button
+in the Library, player, Settings, and Jobs. The viewer supports refreshing and
+sharing a snapshot; saved logs remain accessible from Settings when logging is off.
 
 ## Android Auto
 
@@ -68,6 +72,14 @@ transcode or download. Codec support for original files depends on the device.
 OGV, MKV, AVI, MPG, and MPEG still wait for compatible server-side preparation;
 video caching and FFmpeg must be enabled on ssMusic_Server for these formats.
 If caching is disabled, only Android-compatible original videos can play.
+While a video loads, the player explains whether it is checking availability,
+waiting for server transcoding, or buffering. The same status appears in fullscreen;
+no estimated percentage is displayed.
+For intermittent video failures, enable **Full** debug logging before retrying.
+It records preparation and media-request HTTP statuses, LAN versus primary routing,
+original versus adaptive stream selection, player states, and underlying exception
+classes. Linked song videos also record buffering and load failures. Credentials,
+addresses, media names, server error messages, and response bodies are not logged.
 
 The phone needs access to the server to browse or search; the existing audio
 cache still applies to playback. If your session expires, sign in again on the

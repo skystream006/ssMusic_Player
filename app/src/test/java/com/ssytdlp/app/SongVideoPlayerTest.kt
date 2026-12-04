@@ -17,6 +17,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performTouchInput
@@ -45,6 +46,8 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -59,6 +62,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.util.ReflectionHelpers
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -86,6 +90,61 @@ class SongVideoPlayerTest {
     }
 
     private fun lease() = cache.acquire(account, api.playbackCalls(account)).also { leases.add(it) }
+
+    @Test fun linkedVideoFailureLogsHttpStatusAndUnderlyingCauseWithoutStreamDetails() {
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        DebugLog.initialize(compose.activity)
+        val writer = ReflectionHelpers.getField<ThreadPoolExecutor>(DebugLog, "writer")
+        try {
+            assertTrue(DebugLog.setEnabled(true, DebugLogMode.FULL))
+            writer.submit {}.get(5, TimeUnit.SECONDS)
+            assertTrue(DebugLog.clear())
+            compose.setContent {
+                MaterialTheme {
+                    SongVideoPlayer(PlaybackState(track = track), api, account, stream, null, cache,
+                        Modifier.size(300.dp))
+                }
+            }
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(androidx.compose.ui.test.hasText("Retry video")).fetchSemanticsNodes().isNotEmpty()
+            }
+            writer.submit {}.get(5, TimeUnit.SECONDS)
+            val text = DebugLog.read()
+            assertTrue(text.contains("VIDEO_LINKED_STARTED"))
+            assertTrue(text.contains("VIDEO_LOAD_FAILED status=404"))
+            assertTrue(text.contains("VIDEO_PLAYBACK_FAILED status="))
+            assertTrue(text.contains("VIDEO_FAILURE_CAUSE status=404"))
+            listOf(stream, account.origin, "Video unavailable", track.name).forEach {
+                assertFalse(it, text.contains(it))
+            }
+        } finally {
+            DebugLog.setEnabled(false)
+            writer.submit {}.get(5, TimeUnit.SECONDS)
+            DebugLog.clear()
+            Thread.setDefaultUncaughtExceptionHandler(previousHandler)
+        }
+    }
+
+    @Test fun videoLoadingExplainsPreparationAndTranscodingInEmbeddedAndFullscreenPlayers() {
+        val video = track.copy(name = "movie.avi", mediaType = "video")
+        val state = mutableStateOf(PlaybackState(track = video, buffering = true,
+            videoPreparation = VideoPreparation.CHECKING))
+        compose.setContent {
+            MaterialTheme { PlayerArtwork(state.value, null, Modifier.size(300.dp)) }
+        }
+        compose.onNodeWithText("Checking video availability...").assertIsDisplayed()
+        compose.runOnIdle { state.value = state.value.copy(videoPreparation = VideoPreparation.TRANSCODING) }
+        compose.onNodeWithText("Waiting for server video transcoding...").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Expand video to full screen").performClick()
+        compose.onNodeWithText("Waiting for server video transcoding...").assertIsDisplayed()
+        compose.runOnIdle { state.value = state.value.copy(videoPreparation = null) }
+        compose.onNodeWithText("Waiting for server video transcoding...").assertDoesNotExist()
+        compose.onNodeWithText("Buffering video...").assertIsDisplayed()
+        compose.runOnIdle { state.value = state.value.copy(buffering = false) }
+        compose.onNodeWithText("Buffering video...").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Exit full screen video").performClick()
+        compose.onNodeWithText("Buffering video...").assertDoesNotExist()
+    }
 
     @Test fun photosUseThePlayerSurfaceWithoutAudioDisplayOptionsAndCanExpandAndZoom() {
         val photo = track.copy(name = "holiday.jpg", title = "Holiday", mediaType = "image")
