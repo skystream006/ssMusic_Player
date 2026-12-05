@@ -766,7 +766,7 @@ private fun SeekRangeTrack(slider: SliderState, readyFraction: Float, openEnd: B
             }
         }
         SliderDefaults.Track(slider, colors = SliderDefaults.colors(inactiveTrackColor = Color.Transparent),
-            drawStopIndicator = null)
+            drawStopIndicator = null, thumbTrackGapSize = 0.dp)
     }
 }
 
