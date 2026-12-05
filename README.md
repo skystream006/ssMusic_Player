@@ -620,16 +620,25 @@ changes, leaving the foreground, and service shutdown. Reopening while backgroun
 not interrupt it. Sign-out, session expiry, or switching accounts/servers clears
 the saved state; a removed playlist falls back to All Music.
 
-The current track is also cached on this device, with a background download filling
+The current audio track is also cached on this device, with a background download filling
 its remaining bytes once playback starts (not the rest of the queue). Reopening
 reuses those bytes, including seeks; interrupted downloads fetch only missing
 ranges. Linked song videos played as original files use the same persistent
-cache. A fully cached original can reopen without a network request. HLS playback
-fetches fresh playlists and requests individual segments instead of downloading
-the whole original. Closing the linked-video display or backgrounding the app
+cache. Enable **Settings → Server → Cache videos** to also cache standalone
+videos (off by default). Original files fill in the background after playback
+starts; HLS segments are saved as they are read. Linked videos also save HLS
+segments. Cache reads take priority over network reads, including repeated seeks,
+and fully cached originals reopen before making any server preparation request.
+HLS playback still fetches fresh playlists so growing server transcodes remain
+up to date; only missing media bytes are fetched. Disabling **Cache videos** stops
+standalone background downloads and prevents new standalone cache writes, but
+existing cached bytes remain readable. Closing the linked-video display or backgrounding the app
 releases its player and cancels outstanding preparation.
 Settings → Server → Offline cache size sets this device's
-shared audio/video cache limit: 32 (default), 64, 128, 256, or 512 MiB, or 1 or 2 GiB.
+shared audio/video cache limit: 32 (default), 64, 128, 256, or 512 MiB, or
+1, 5, 20, or 100 GiB. An older 2 GiB selection migrates to 1 GiB to avoid silently
+increasing storage use. Large limits are ceilings, not reserved disk space;
+cache writes are best effort if the device runs out of storage.
 The setting shows the current account's used cache space out of the selected limit,
 and updates while Settings is visible as media is cached or evicted.
 The choice persists across restarts and takes effect without restarting playback;

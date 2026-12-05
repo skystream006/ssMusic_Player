@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DataSource
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
@@ -100,8 +101,8 @@ class AudioCacheTest {
     }
 
     private fun read(handle: AudioCache.Handle, uri: Uri = uri(), position: Long = 0,
-        length: Long = C.LENGTH_UNSET.toLong()): ByteArray {
-        val source = handle.factory.createDataSource()
+        length: Long = C.LENGTH_UNSET.toLong(), factory: DataSource.Factory = handle.factory): ByteArray {
+        val source = factory.createDataSource()
         try {
             source.open(DataSpec.Builder().setUri(uri).setPosition(position).setLength(length).build())
             val output = ByteArrayOutputStream()
@@ -115,6 +116,89 @@ class AudioCacheTest {
         } finally {
             source.close()
         }
+    }
+
+    @Test fun `standalone video caching is opt in and retained bytes stay cache first after disabling`() = runBlocking {
+        val handle = lease()
+        val video = uri("/api/stream/movie.mp4?v=7")
+        assertNull(handle.cacheCurrent(video, video = true))
+        assertArrayEquals(bytes, read(handle, video, factory = handle.standaloneVideoFactory))
+        assertEquals(0L, cache.usedBytes())
+        cache.setVideoCachingEnabled(true)
+        assertArrayEquals(bytes, read(handle, video, factory = handle.standaloneVideoFactory))
+        assertEquals(bytes.size.toLong(), cache.usedBytes())
+        assertTrue(handle.isFullyCached(video))
+        val requests = server.requestCount
+        cache.setVideoCachingEnabled(false)
+        assertArrayEquals(bytes.copyOfRange(800, 1200),
+            read(handle, video, position = 800, length = 400, factory = handle.standaloneVideoFactory))
+        assertEquals(requests, server.requestCount)
+        handle.close()
+        cache = AudioCache(context).apply { setAccount(account) }
+        val restored = lease()
+        assertArrayEquals(bytes, read(restored, video, factory = restored.standaloneVideoFactory))
+        assertEquals(requests, server.requestCount)
+        val fresh = uri("/api/stream/movie.mp4?v=8")
+        assertArrayEquals(bytes, read(restored, fresh, factory = restored.standaloneVideoFactory))
+        assertFalse(restored.isFullyCached(fresh))
+        assertEquals(requests + 1, server.requestCount)
+    }
+
+    @Test fun `video segment seeks reuse persisted ranges and only fetch holes or new revisions`(): Unit = runBlocking {
+        cache.setVideoCachingEnabled(true)
+        val handle = lease()
+        val segment = uri("/api/stream/movie.mkv?format=hls&asset=revision%2F480p%2Fsegment-000001.ts")
+        assertArrayEquals(bytes.copyOfRange(800, 1200),
+            read(handle, segment, position = 800, length = 400, factory = handle.standaloneVideoFactory))
+        assertEquals(400L, cache.usedBytes())
+        assertArrayEquals(bytes.copyOfRange(800, 1200),
+            read(handle, segment, position = 800, length = 400, factory = handle.standaloneVideoFactory))
+        assertEquals(1, server.requestCount)
+        assertArrayEquals(bytes.copyOfRange(1200, 1400),
+            read(handle, segment, position = 1200, length = 200, factory = handle.standaloneVideoFactory))
+        assertEquals(2, server.requestCount)
+        val changed = uri("/api/stream/movie.mkv?format=hls&asset=new-revision%2F480p%2Fsegment-000001.ts")
+        read(handle, changed, position = 800, length = 400, factory = handle.standaloneVideoFactory)
+        assertEquals(3, server.requestCount)
+        cache.setAccount(account.copy(user = User("other")))
+        assertThrows(IOException::class.java) {
+            read(handle, segment, position = 800, length = 400, factory = handle.standaloneVideoFactory)
+        }
+    }
+
+    @Test fun `linked video segments cache even when standalone video caching is disabled`() = runBlocking {
+        val handle = lease()
+        val segment = uri("/api/jobs/job/video/song.mp3?format=hls&asset=revision%2F480p%2Fsegment-000001.ts")
+        assertArrayEquals(bytes, read(handle, segment, factory = handle.videoFactory))
+        assertEquals(bytes.size.toLong(), cache.usedBytes())
+        assertArrayEquals(bytes, read(handle, segment, factory = handle.videoFactory))
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test fun `standalone video background fill is not blocked by a paused original reader and disabling cancels it`() = runBlocking {
+        cache.setVideoCachingEnabled(true)
+        val handle = lease()
+        val original = uri("/api/stream/movie.mp4")
+        val streaming = handle.factory.createDataSource()
+        try {
+            streaming.open(DataSpec(original))
+            assertEquals(128, streaming.read(ByteArray(128), 0, 128))
+            withTimeout(5_000) { requireNotNull(handle.cacheCurrent(original, video = true)).join() }
+            assertTrue(handle.isFullyCached(original))
+        } finally { streaming.close() }
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = response(request)
+                .throttleBody(1, 1, TimeUnit.SECONDS)
+        }
+        val slow = uri("/api/stream/slow.mp4")
+        val download = requireNotNull(handle.cacheCurrent(slow, video = true))
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (server.requestCount < 3 && System.nanoTime() < deadline) Thread.sleep(10)
+        assertEquals(3, server.requestCount)
+        cache.setVideoCachingEnabled(false)
+        withTimeout(5_000) { download.join() }
+        assertNull(handle.cacheCurrent(slow, video = true))
+        assertTrue(handle.isFullyCached(original))
     }
 
     @Test fun `LAN filled audio survives switching to primary and still honors canonical invalidation`() = runBlocking {

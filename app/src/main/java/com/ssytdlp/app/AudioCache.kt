@@ -44,9 +44,12 @@ internal class AudioCache(
     maxBytes: Long = OfflineCacheSize.DEFAULT.bytes,
     private val fragmentBytes: Long = 2L * 1024 * 1024,
     private val now: () -> Instant = Instant::now,
-    private val onSessionExpired: (String) -> Unit = {}
+    private val onSessionExpired: (String) -> Unit = {},
+    cacheVideos: Boolean = false
 ) {
     private var maxBytes = maxBytes.also { require(it > 0) }
+    @Volatile internal var cacheVideos = cacheVideos
+        private set
     private val directory = File(context.noBackupFilesDir, "audio")
     private val database = StandaloneDatabaseProvider(context)
     private val revisions = context.getSharedPreferences("audio_cache_revisions", Context.MODE_PRIVATE)
@@ -64,6 +67,11 @@ internal class AudioCache(
         if (maxBytes == bytes) return
         maxBytes = bytes
         entries.values.forEach { it.evictor.resize(it.cache, bytes) }
+    }
+
+    @Synchronized fun setVideoCachingEnabled(enabled: Boolean) {
+        cacheVideos = enabled
+        if (!enabled) handles.toList().forEach { it.stopVideoDownload() }
     }
 
     suspend fun usedBytes(): Long = withContext(Dispatchers.IO) {
@@ -169,11 +177,17 @@ internal class AudioCache(
         private var download: Reader? = null
         private var writer: CacheWriter? = null
         private var fillFailed = false
+        private var standaloneVideo = false
 
         internal fun invalidate(uri: Uri): Job? {
             if (current != uri) return null
+            val video = standaloneVideo
             cacheCurrent(null)
-            return cacheCurrent(uri)
+            return cacheCurrent(uri, video = video)
+        }
+
+        internal fun stopVideoDownload() {
+            if (standaloneVideo) cacheCurrent(null)
         }
 
         private fun cacheKey(uri: Uri): String {
@@ -192,14 +206,18 @@ internal class AudioCache(
             }
         }
 
-        val factory = DataSource.Factory {
+        val factory = dataSourceFactory { false }
+        val videoFactory = dataSourceFactory { true }
+        val standaloneVideoFactory = dataSourceFactory { cacheVideos }
+
+        private fun dataSourceFactory(write: () -> Boolean) = DataSource.Factory {
             object : DataSource {
                 private var reader: Reader? = null
                 private val listeners = mutableListOf<TransferListener>()
                 override fun addTransferListener(listener: TransferListener) { listeners.add(listener) }
                 override fun open(dataSpec: DataSpec): Long {
                     checkSession()
-                    val opened = synchronized(this@AudioCache) { reader().also { reader = it } }
+                    val opened = synchronized(this@AudioCache) { reader(write = write()).also { reader = it } }
                     listeners.forEach(opened.source::addTransferListener)
                     return opened.source.open(dataSpec.buildUpon()
                         .setFlags(dataSpec.flags or DataSpec.FLAG_ALLOW_CACHE_FRAGMENTATION).build())
@@ -219,9 +237,11 @@ internal class AudioCache(
         }
 
         /** Only the selected, started track is filled; no playlist prefetching. */
-        fun cacheCurrent(uri: Uri?, retry: Boolean = false): Job? = synchronized(this@AudioCache) {
+        fun cacheCurrent(uri: Uri?, retry: Boolean = false, video: Boolean = false): Job? = synchronized(this@AudioCache) {
+            if (video && !cacheVideos) return@synchronized null
             if (!active || current == uri && (!retry || !fillFailed)) return@synchronized null
             current = uri
+            standaloneVideo = video
             fillFailed = false
             writer?.cancel()
             download?.cancel()
@@ -248,9 +268,9 @@ internal class AudioCache(
             }
         }
 
-        private fun reader(blocking: Boolean = false): Reader {
+        private fun reader(blocking: Boolean = false, write: Boolean = blocking): Reader {
             checkActive()
-            return Reader(blocking).also { readers.add(it) }
+            return Reader(blocking, write).also { readers.add(it) }
         }
 
         private fun checkActive() = synchronized(this@AudioCache) {
@@ -290,7 +310,7 @@ internal class AudioCache(
             }
         }
 
-        private inner class Reader(blocking: Boolean) : AutoCloseable {
+        private inner class Reader(blocking: Boolean, write: Boolean) : AutoCloseable {
             private val calls = mutableSetOf<Call>()
             private val keys = mutableMapOf<Uri, String>()
             private var cancelled = false
@@ -313,7 +333,7 @@ internal class AudioCache(
                     }
                     // Playback must not hold a hole lock while buffering is paused: that would
                     // prevent the background writer from finishing the current track.
-                    .setCacheWriteDataSinkFactory(if (blocking) CacheDataSink.Factory().setCache(it.cache)
+                    .setCacheWriteDataSinkFactory(if (write) CacheDataSink.Factory().setCache(it.cache)
                         .setFragmentSize(fragmentBytes.coerceAtMost(maxBytes)) else null)
                     .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR or
                         if (blocking) CacheDataSource.FLAG_BLOCK_ON_CACHE else 0)

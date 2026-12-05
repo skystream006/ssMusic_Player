@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -51,6 +52,7 @@ fun SettingsScreen(model: MusicViewModel, download: (String, String) -> Unit, on
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val currentAccount by model.sessions.account.collectAsStateWithLifecycle()
     val offlineCacheSize by model.sessions.offlineCacheSize.collectAsStateWithLifecycle()
+    val cacheVideos by model.sessions.cacheVideos.collectAsStateWithLifecycle()
     val lanPlayback by model.sessions.lanPlayback.collectAsStateWithLifecycle()
     val account = currentAccount ?: return
     val offlineCacheUsed by produceState<Long?>(null, lifecycle, account.origin, account.user.id, offlineCacheSize) {
@@ -181,6 +183,7 @@ fun SettingsScreen(model: MusicViewModel, download: (String, String) -> Unit, on
                 pending = model.lanLoginPending, onCancel = model::cancelLogin)
             ItemsPerPageSetting(model.library.pageSize, model::choosePageSize)
             OfflineCacheSetting(offlineCacheSize, offlineCacheUsed, model.sessions::chooseOfflineCacheSize)
+            CacheVideosSetting(cacheVideos, model.sessions::chooseCacheVideos)
             if (showJobsAndBackup) JobsSetting(onJobs)
             val media = model.health?.get("media") as? JsonObject
             Text("Media files: ${media?.get("totalFiles")?.jsonPrimitive?.content ?: "Unavailable"}")
@@ -321,7 +324,7 @@ internal fun OfflineCacheSetting(size: OfflineCacheSize, usedBytes: Long?, onSiz
     if (showPicker) {
         AlertDialog(onDismissRequest = { showPicker = false }, title = { Text("Offline cache size") }, text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Stored on this device. Reducing the size evicts least recently used audio. " +
+                Text("Stored on this device. Reducing the size evicts least recently used media. " +
                     "Caching is best effort, not guaranteed offline playback.",
                     style = MaterialTheme.typography.bodySmall)
                 Column(Modifier.selectableGroup()) {
@@ -341,6 +344,16 @@ internal fun OfflineCacheSetting(size: OfflineCacheSize, usedBytes: Long?, onSiz
             }
         }, confirmButton = { TextButton(onClick = { showPicker = false }) { Text("Close") } })
     }
+}
+
+@Composable
+internal fun CacheVideosSetting(enabled: Boolean, onChange: (Boolean) -> Unit) {
+    ListItem(
+        headlineContent = { Text("Cache videos") },
+        supportingContent = { Text("Store standalone videos on this device as they play. Uses the shared offline cache limit.") },
+        trailingContent = { Switch(enabled, onCheckedChange = null) },
+        modifier = Modifier.toggleable(value = enabled, role = Role.Switch, onValueChange = onChange)
+    )
 }
 
 @Composable

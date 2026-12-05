@@ -206,7 +206,7 @@ class SettingsUiTest {
         compose.onNodeWithText("32 MiB (default)").assertIsSelected()
         compose.onNodeWithText("Close").performClick()
         compose.runOnIdle { assertEquals(OfflineCacheSize.DEFAULT, size.value) }
-        assertEquals(listOf("32 MiB", "64 MiB", "128 MiB", "256 MiB", "512 MiB", "1 GiB", "2 GiB"),
+        assertEquals(listOf("32 MiB", "64 MiB", "128 MiB", "256 MiB", "512 MiB", "1 GiB", "5 GiB", "20 GiB", "100 GiB"),
             OfflineCacheSize.entries.map { it.label })
         OfflineCacheSize.entries.forEach { option ->
             compose.onNodeWithText("Offline cache size").performClick()
@@ -236,11 +236,11 @@ class SettingsUiTest {
         compose.onNodeWithText("0 B of 32 MiB used").assertIsDisplayed()
         for ((bytes, label) in listOf(512L to "512 B", 2560L to "2.5 KiB",
             12L * 1024 * 1024 to "12 MiB", 1280L * 1024 * 1024 to "1.2 GiB")) {
-            compose.runOnIdle { used.value = bytes; size.value = OfflineCacheSize.GIB_2 }
-            compose.onNodeWithText("$label of 2 GiB used").assertIsDisplayed()
+            compose.runOnIdle { used.value = bytes; size.value = OfflineCacheSize.GIB_100 }
+            compose.onNodeWithText("$label of 100 GiB used").assertIsDisplayed()
         }
         compose.runOnIdle { used.value = null }
-        compose.onNodeWithText("Usage unavailable (2 GiB selected)").assertIsDisplayed()
+        compose.onNodeWithText("Usage unavailable (100 GiB selected)").assertIsDisplayed()
     }
 
     @Test
@@ -303,7 +303,12 @@ class SettingsUiTest {
                 }
                 assertEquals(theme, model.preferences)
                 model.sessions.clear()
-                assertEquals(OfflineCacheSize.GIB_2, SessionStore(context).offlineCacheSize.value)
+                assertEquals(OfflineCacheSize.GIB_100, SessionStore(context).offlineCacheSize.value)
+                preferences.edit().putLong("offline_cache_bytes", 2L * OfflineCacheSize.GIB_1.bytes).commit()
+                val migrated = SessionStore(context)
+                assertEquals(OfflineCacheSize.GIB_1, migrated.offlineCacheSize.value)
+                assertEquals(OfflineCacheSize.GIB_1.bytes,
+                    ReflectionHelpers.getField<Long>(migrated.audioCache, "maxBytes"))
                 listOf(0L, -1L, 123L, Long.MAX_VALUE).forEach { invalid ->
                     preferences.edit().putLong("offline_cache_bytes", invalid).commit()
                     val restored = SessionStore(context)
@@ -324,12 +329,15 @@ class SettingsUiTest {
     fun serverContainsOfflineCacheAndItemsPerPageAndSavesSelectionsForSharedUsers() {
         val preferences = ApplicationProvider.getApplicationContext<Application>()
             .getSharedPreferences("settings", Context.MODE_PRIVATE)
-        preferences.edit().remove("offline_cache_bytes").commit()
+        preferences.edit().remove("offline_cache_bytes").remove("cache_videos").commit()
         preferences.edit().remove("items_per_page").commit()
         try {
             withSettingsModel(role = "shared") { model ->
                 showSettings(model)
+                assertFalse(model.sessions.cacheVideos.value)
+                assertFalse(model.sessions.audioCache.cacheVideos)
                 compose.onNodeWithText("Offline cache size").assertDoesNotExist()
+                compose.onNodeWithText("Cache videos").assertDoesNotExist()
                 compose.onNodeWithText("Items per page").assertDoesNotExist()
                 compose.onNodeWithText("Server").performScrollTo().performClick()
                 compose.runOnUiThread { owner.lifecycle.currentState = Lifecycle.State.RESUMED }
@@ -354,9 +362,19 @@ class SettingsUiTest {
                 assertEquals(OfflineCacheSize.GIB_1.bytes, preferences.getLong("offline_cache_bytes", -1))
                 assertEquals(OfflineCacheSize.GIB_1.bytes,
                     ReflectionHelpers.getField<Long>(model.sessions.audioCache, "maxBytes"))
+                compose.onNodeWithText("Cache videos").performScrollTo().assertIsOff().performClick().assertIsOn()
+                assertTrue(model.sessions.cacheVideos.value)
+                assertTrue(model.sessions.audioCache.cacheVideos)
+                assertTrue(preferences.getBoolean("cache_videos", false))
+                val restored = SessionStore(compose.activity)
+                assertTrue(restored.cacheVideos.value)
+                assertTrue(restored.audioCache.cacheVideos)
+                compose.onNodeWithText("Cache videos").performClick().assertIsOff()
+                assertFalse(model.sessions.audioCache.cacheVideos)
+                assertFalse(SessionStore(compose.activity).cacheVideos.value)
             }
         } finally {
-            preferences.edit().remove("offline_cache_bytes").remove("items_per_page").commit()
+            preferences.edit().remove("offline_cache_bytes").remove("items_per_page").remove("cache_videos").commit()
         }
     }
 
