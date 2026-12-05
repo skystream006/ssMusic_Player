@@ -11,6 +11,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -129,14 +130,15 @@ internal class ServerMediaSourceFactory(
     private val delegate: MediaSource.Factory = defaultPlayerSources(source),
     private val onVideoPreparation: (MediaItem, VideoPreparation?, Long?) -> Unit = { _, _, _ -> },
     private val videoSource: DataSource.Factory = source,
-    private val cachedOriginal: AudioCache.Handle? = null
+    private val cachedOriginal: AudioCache.Handle? = null,
+    private val onVideoSource: (MediaItem, String?, Boolean) -> Unit = { _, _, _ -> }
 ) : MediaSource.Factory by delegate {
-    private val hls by lazy {
+    private fun hls(mediaItem: MediaItem, extension: String?): HlsMediaSource.Factory {
         val network = OkHttpDataSource.Factory(api.playbackCalls(requireNotNull(account)))
             .setCacheControl(CacheControl.FORCE_NETWORK)
         // EVENT playlists grow at a stable URL. Only the revisioned media segments are immutable.
-        HlsMediaSource.Factory(HlsDataSourceFactory { type ->
-            (if (type == C.DATA_TYPE_MEDIA) videoSource else network).createDataSource()
+        return HlsMediaSource.Factory(HlsDataSourceFactory { type ->
+            (if (type == C.DATA_TYPE_MEDIA) observedVideoSource(videoSource, mediaItem, extension) else network).createDataSource()
         }).setPlaylistTrackerFactory { data, errors, parser, cmcd ->
             // A slow encoder is not a stuck live broadcast. HTTP/encoder failures still use the normal error policy.
             DefaultHlsPlaylistTracker(data, errors, parser, cmcd, VIDEO_PREPARATION_TIMEOUT_MS.toDouble() / SERVER_HLS_SEGMENT_MS)
@@ -151,16 +153,50 @@ internal class ServerMediaSourceFactory(
             val owner = requireNotNull(account)
             val uri = requireNotNull(mediaItem.localConfiguration).uri
             api.requireActiveOwner(owner)
-            if (cachedOriginal?.isFullyCached(uri) == true) return@ResolvedVideoSource delegate.createMediaSource(mediaItem)
+            val extension = mediaItem.asTrack()?.name?.let(::videoFileExtension)
+                ?: videoFileExtension(uri.lastPathSegment.orEmpty())
+            if (cachedOriginal?.isFullyCached(uri) == true)
+                return@ResolvedVideoSource defaultPlayerSources(observedVideoSource(source, mediaItem, extension)).createMediaSource(mediaItem)
             val playback = api.resolveVideoPlayback(owner, uri.toString()) { phase, durationMs ->
                 withContext(Dispatchers.Main.immediate) { onVideoPreparation(mediaItem, phase, durationMs) }
             }
-            val factory = if (playback.mimeType == MimeTypes.APPLICATION_M3U8) hls else delegate
+            val factory = if (playback.mimeType == MimeTypes.APPLICATION_M3U8) hls(mediaItem, extension ?: "m3u8")
+                else defaultPlayerSources(observedVideoSource(source, mediaItem, extension))
             val resolved = mediaItem.buildUpon().setUri(playback.url).setMimeType(playback.mimeType)
             playback.sourceDurationMs?.let {
                 resolved.setMediaMetadata(mediaItem.mediaMetadata.buildUpon().setDurationMs(it).build())
             }
             factory.createMediaSource(resolved.build())
+        }
+
+    private fun observedVideoSource(factory: DataSource.Factory, item: MediaItem, extension: String?) =
+        DataSource.Factory {
+            factory.createDataSource().apply {
+                addTransferListener(object : TransferListener {
+                    private var previous: Pair<String?, Boolean>? = null
+                    override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {}
+                    override fun onTransferStart(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {}
+                    override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {}
+                    override fun onBytesTransferred(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean, bytesTransferred: Int) {
+                        if (bytesTransferred <= 0 || previous?.second == !isNetwork) return
+                        val type = source.responseHeaders.entries.firstOrNull { it.key.equals("Content-Type", true) }
+                            ?.value?.firstOrNull()?.substringBefore(';')?.trim()?.lowercase()
+                        val format = extension ?: when (type) {
+                            "video/mp4" -> "mp4"
+                            "video/webm" -> "webm"
+                            "video/quicktime" -> "mov"
+                            "video/x-matroska" -> "mkv"
+                            "video/mp2t" -> "ts"
+                            else -> videoFileExtension(source.uri?.lastPathSegment.orEmpty())
+                        }
+                        val next = format to !isNetwork
+                        if (previous != next) {
+                            previous = next
+                            Handler(Looper.getMainLooper()).post { onVideoSource(item, format, !isNetwork) }
+                        }
+                    }
+                })
+            }
         }
 }
 

@@ -115,6 +115,41 @@ class SongVideoPlayerTest {
         } finally { bitmap.recycle() }
     }
 
+    @Test fun videoDetailsFollowQualitySourceAndTrackChangesInEmbeddedAndFullscreenViews() {
+        val video = track.copy(name = "movie.MP4", mediaType = "video")
+        val state = mutableStateOf(PlaybackState(track = video,
+            videoInfo = VideoPlaybackInfo("mp4", 480, false)))
+        compose.setContent {
+            MaterialTheme { PlayerMediaSurface(null, state.value, Modifier.size(300.dp)) }
+        }
+        compose.onNodeWithText("MP4 | 480p | Streaming from server").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Expand video to full screen").performClick()
+        compose.onNodeWithText("MP4 | 480p | Streaming from server").assertIsDisplayed()
+        compose.runOnIdle { state.value = state.value.copy(videoInfo = VideoPlaybackInfo("mp4", 1080, true)) }
+        compose.onNodeWithText("MP4 | 1080p | Playing from local cache").assertIsDisplayed()
+        compose.runOnIdle {
+            state.value = PlaybackState(track = video.copy(name = "next.webm"))
+        }
+        compose.onNodeWithText("WEBM | Unknown quality | Checking playback source...").assertIsDisplayed()
+        compose.onNodeWithText("MP4 | 1080p | Playing from local cache").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Exit full screen video").performClick()
+        compose.onNodeWithText("WEBM | Unknown quality | Checking playback source...").assertIsDisplayed()
+        compose.runOnIdle { state.value = PlaybackState(track = track) }
+        compose.onNodeWithTag("video-playback-info").assertDoesNotExist()
+    }
+
+    @Test fun videoQualityUsesTheDecodedShortDimensionAndExtrasRejectOtherMedia() {
+        assertEquals(480, androidx.media3.common.VideoSize(854, 480).qualityHeight)
+        assertEquals(1080, androidx.media3.common.VideoSize(1080, 1920).qualityHeight)
+        assertNull(androidx.media3.common.VideoSize.UNKNOWN.qualityHeight)
+        val info = VideoPlaybackInfo("m3u8", 480, true)
+        val bundle = info.toBundle("current")
+        assertEquals(info, VideoPlaybackInfo.fromBundle(bundle, "current"))
+        assertNull(VideoPlaybackInfo.fromBundle(bundle, "next"))
+        val unknown = VideoPlaybackInfo()
+        assertEquals(unknown, VideoPlaybackInfo.fromBundle(unknown.toBundle("current"), "current"))
+    }
+
     @Test fun linkedVideoFailureLogsHttpStatusAndUnderlyingCauseWithoutStreamDetails() {
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
         DebugLog.initialize(compose.activity)

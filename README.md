@@ -92,6 +92,14 @@ duration is unknown, the growing bar spans the published portion with a faded en
 For a linked video, the band shows how much picture is ready on the song's
 timeline. You can still seek the audio beyond it; the video catches up.
 
+Embedded and fullscreen video show the file extension, active video quality
+(for example, **480p**), and **Playing from local cache** or **Streaming from server**.
+Quality follows the decoded picture's shorter dimension, including portrait video.
+Standalone videos show their original file extension; linked videos use the stream
+format (for example, **M3U8** for HLS). Unknown format or quality is shown explicitly
+until available. The source reflects actual media reads, not whether caching is
+enabled; partially cached playback can switch between cache and server.
+
 Fullscreen video supports vertical swipes on the left for window brightness
 and on the right for media volume. At normal zoom, horizontal swipes seek
 (a full-width swipe represents two minutes), bounded by the available seek range.

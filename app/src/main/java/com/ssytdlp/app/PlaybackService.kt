@@ -11,6 +11,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -130,22 +131,40 @@ class PlaybackService : MediaLibraryService() {
                     .build()
         }
         lateinit var player: ExoPlayer
+        fun updateVideoInfo(update: (VideoPlaybackInfo) -> VideoPlaybackInfo) {
+            val library = session?.takeIf { it.player === player } ?: return
+            val item = player.currentMediaItem?.takeIf { it.asTrack()?.mediaType == "video" } ?: return
+            val track = item.asTrack() ?: return
+            val info = VideoPlaybackInfo.fromBundle(library.sessionExtras.getBundle(VIDEO_INFO_EXTRA), item.mediaId)
+                ?: VideoPlaybackInfo(extension = videoFileExtension(track.name), qualityHeight = player.videoSize.qualityHeight)
+            val next = update(info)
+            if (next != info) library.setSessionExtras(Bundle(library.sessionExtras).apply {
+                putBundle(VIDEO_INFO_EXTRA, next.toBundle(item.mediaId))
+            })
+        }
         player = ExoPlayer.Builder(this, renderers)
             .setMediaSourceFactory(ServerMediaSourceFactory(source, app.api, account,
                 videoSource = cache?.standaloneVideoFactory ?: source, cachedOriginal = cache,
+                onVideoSource = { item, extension, fromCache ->
+                    if (player.currentMediaItem?.mediaId == item.mediaId)
+                        updateVideoInfo { it.copy(extension = extension ?: it.extension, fromCache = fromCache) }
+                },
                 onVideoPreparation = { item, phase, durationMs ->
                     session?.takeIf { it.player === player && player.currentMediaItem?.mediaId == item.mediaId }
-                        ?.setSessionExtras(Bundle().apply {
+                        ?.let { library -> library.setSessionExtras(Bundle(library.sessionExtras).apply {
                             putString(VIDEO_PREPARATION_MEDIA_ID_EXTRA, item.mediaId)
                             putString(VIDEO_PREPARATION_EXTRA, phase?.name)
                             durationMs?.let { putLong(VIDEO_SOURCE_DURATION_MS_EXTRA, it) }
-                        })
+                        }) }
                 }))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
         player.addListener(object : Player.Listener {
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                updateVideoInfo { it.copy(qualityHeight = videoSize.qualityHeight) }
+            }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 cache?.cacheCurrent(null)
                 session?.takeIf { it.player === player }?.setSessionExtras(Bundle.EMPTY)

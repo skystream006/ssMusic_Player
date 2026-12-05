@@ -24,7 +24,8 @@ data class PlaybackState(
     val position: Long = 0, val duration: Long = 0, val shuffle: Boolean = false,
     val repeat: Int = Player.REPEAT_MODE_OFF, val error: String? = null,
     val speed: Float = 1f, val videoPreparation: VideoPreparation? = null,
-    val isSeekable: Boolean = duration > 0, val sourceDurationMs: Long? = null
+    val isSeekable: Boolean = duration > 0, val sourceDurationMs: Long? = null,
+    val videoInfo: VideoPlaybackInfo? = null
 ) {
     // Media3 seek positions are relative to the current window, not the locally buffered portion.
     internal val seekableEndMs: Long? get() = duration.takeIf { track != null && isSeekable && it > 0 }
@@ -181,7 +182,9 @@ class PlaybackConnection(
             isSeekable = player.allowsPositionSeek,
             sourceDurationMs = if (track?.mediaType == "video" && player.playerError == null && (duration == 0L || growingVideo))
                 preparation?.getLong(VIDEO_SOURCE_DURATION_MS_EXTRA)?.takeIf { it > 0 } ?: item.mediaMetadata.durationMs
-                else null)
+                else null,
+            videoInfo = VideoPlaybackInfo.fromBundle(player.sessionExtras.getBundle(VIDEO_INFO_EXTRA), item?.mediaId)
+                .takeIf { track?.mediaType == "video" })
     }
 }
 

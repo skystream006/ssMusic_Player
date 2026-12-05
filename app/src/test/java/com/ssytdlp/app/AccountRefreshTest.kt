@@ -197,8 +197,10 @@ class AccountRefreshTest {
                 published.set(true)
             }
             waitFor { connection.state.value.seekableEndMs == 4_000L }
+            waitFor { connection.state.value.videoInfo?.fromCache == false }
             compose.runOnIdle {
                 assertEquals(125_750L, connection.state.value.seekBarDurationMs)
+                assertEquals("avi", connection.state.value.videoInfo?.extension)
                 session.player.stop()
                 session.player.setMediaItem(video.copy(name = "next.mp3", mediaType = "audio").toMediaItem(application.api))
             }
@@ -206,6 +208,8 @@ class AccountRefreshTest {
             compose.runOnIdle {
                 assertNull(session.sessionExtras.getString(VIDEO_PREPARATION_EXTRA))
                 assertNull(connection.state.value.sourceDurationMs)
+                assertNull(connection.state.value.videoInfo)
+                assertNull(session.sessionExtras.getBundle(VIDEO_INFO_EXTRA))
             }
         } finally {
             compose.runOnUiThread { connection.disconnect(); service.destroy() }
