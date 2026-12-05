@@ -5,6 +5,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ModelsTest {
+    @Test fun `video duration in seconds survives serialization and is optional for legacy servers`() {
+        val track = ApiJson.decodeFromString<Track>(
+            """{"name":"clip.mp4","mediaType":"video","durationSeconds":125.75}""")
+        assertEquals(125.75, track.durationSeconds!!, 0.0)
+        assertEquals(track, ApiJson.decodeFromString<Track>(ApiJson.encodeToString(track)))
+        assertNull(ApiJson.decodeFromString<Track>("""{"name":"legacy.mp4","mediaType":"video"}""").durationSeconds)
+        assertNull(ApiJson.decodeFromString<Track>("""{"name":"clip.mp4","durationSeconds":null}""").durationSeconds)
+    }
+
     @Test fun `song video responses retain status stream revisions and nullable legacy fields`() {
         val url = "https://www.youtube.com/watch?v=abcdefghijk"
         val linked = """{"sourceUrl":"$url","status":"completed","updatedAt":"2026-11-15",

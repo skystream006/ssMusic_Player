@@ -62,7 +62,14 @@ Songs without a video link hide the Video display button. Linked videos that are
 not yet available keep the button disabled without extra help text; queued and
 active downloads still show their status.
 
-Playlists can mix songs, videos, and photos. JPG/JPEG, PNG, GIF, WebP, AVIF, and
+Playlists can mix songs, videos, and photos. Video rows in the Library and queue
+show the file extension and video length
+instead of the artist. Length comes from the optional `durationSeconds` field in the
+server's track JSON, in seconds (fractions are supported). Older servers or
+videos without a positive, finite duration show **Unknown length**.
+Audio and photo rows retain their artist subtitle.
+
+JPG/JPEG, PNG, GIF, WebP, AVIF, and
 BMP photos appear in the player with fullscreen viewing and pinch/button zoom.
 Each photo displays for 10 seconds while playing; pause to keep it on screen or
 use Previous/Next to browse. Animated images display their first frame.

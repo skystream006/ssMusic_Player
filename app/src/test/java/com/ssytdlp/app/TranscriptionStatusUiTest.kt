@@ -20,6 +20,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.ssytdlp.app.core.Job
+import com.ssytdlp.app.core.ApiJson
 import com.ssytdlp.app.core.Library
 import com.ssytdlp.app.core.SavedTranscriptionOptions
 import com.ssytdlp.app.core.Track
@@ -39,6 +40,32 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.LEGACY)
 class TranscriptionStatusUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun videoRowsShowExtensionAndLengthWhileAudioAndPhotoRowsKeepArtist() {
+        val track = mutableStateOf(ApiJson.decodeFromString<Track>(
+            """{"name":"folder/clip.Mp4","artist":"Video artist","mediaType":"video","durationSeconds":125.75}"""))
+        compose.setContent {
+            MusicTheme(waveAppearance = false) {
+                TrackRow(track.value, onClick = {})
+            }
+        }
+        compose.onNodeWithText("MP4 | 2:05").assertIsDisplayed()
+        compose.onNodeWithText("Video artist").assertDoesNotExist()
+        compose.runOnIdle { track.value = track.value.copy(name = "movie.mkv", durationSeconds = 3661.0) }
+        compose.onNodeWithText("MKV | 61:01").assertIsDisplayed()
+        listOf(null, 0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY).forEach { duration ->
+            compose.runOnIdle { track.value = track.value.copy(name = "clip", durationSeconds = duration) }
+            compose.onNodeWithText("Video | Unknown length").assertIsDisplayed()
+            compose.onNodeWithText("Video artist").assertDoesNotExist()
+        }
+        listOf("audio", "image").forEach { mediaType ->
+            compose.runOnIdle { track.value = track.value.copy(mediaType = mediaType, artist = "Artist") }
+            compose.onNodeWithText("Artist").assertIsDisplayed()
+            compose.onNodeWithText("Unknown length", substring = true).assertDoesNotExist()
+        }
+        compose.runOnIdle { track.value = track.value.copy(mediaType = "audio", artist = "") }
+        compose.onNodeWithText("Unknown artist").assertIsDisplayed()
+    }
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)

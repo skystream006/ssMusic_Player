@@ -750,7 +750,14 @@ fun TrackRow(track: Track, active: Boolean = false, enabled: Boolean = true, tra
                     color = if (active) {
                         if (queueLabel == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
                     } else MaterialTheme.colorScheme.onSurface)
-                Text(track.displayArtist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val subtitle = if (track.mediaType == "video") {
+                    val extension = track.name.substringAfterLast('/').substringAfterLast('.', "")
+                        .uppercase(java.util.Locale.ROOT).ifBlank { "Video" }
+                    val length = track.durationSeconds?.takeIf { it.isFinite() && it > 0 }
+                        ?.let { timestamp((it * 1000).toLong()) } ?: "Unknown length"
+                    "$extension | $length"
+                } else track.displayArtist
+                Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             val actions: @Composable () -> Unit = {
                 TranscriptionStatus(transcription, iconOnly = true)
