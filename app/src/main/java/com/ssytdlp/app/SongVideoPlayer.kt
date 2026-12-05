@@ -132,7 +132,9 @@ internal fun synchronizeSongVideo(video: Player, state: PlaybackState, audio: Pl
 internal fun createSongVideoPlayer(context: Context, cache: AudioCache.Handle, api: ServerApi, account: Account,
     streamUrl: String, onPreparation: (VideoPreparation?) -> Unit = {}): ExoPlayer {
     val url = ServerResource.resolve(account.origin, streamUrl)
-    val sources = ServerMediaSourceFactory(cache.factory, api, account, onVideoPreparation = { _, phase, _ -> onPreparation(phase) })
+    val sources = ServerMediaSourceFactory(cache.factory, api, account,
+        onVideoPreparation = { _, phase, _ -> onPreparation(phase) },
+        videoSource = cache.videoFactory, cachedOriginal = cache)
     return ExoPlayer.Builder(context)
         .setMediaSourceFactory(sources)
         .build().apply {

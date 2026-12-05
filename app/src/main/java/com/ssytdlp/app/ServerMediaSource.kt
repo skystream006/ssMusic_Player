@@ -127,14 +127,16 @@ internal class ServerMediaSourceFactory(
     private val api: ServerApi,
     private val account: Account?,
     private val delegate: MediaSource.Factory = defaultPlayerSources(source),
-    private val onVideoPreparation: (MediaItem, VideoPreparation?, Long?) -> Unit = { _, _, _ -> }
+    private val onVideoPreparation: (MediaItem, VideoPreparation?, Long?) -> Unit = { _, _, _ -> },
+    private val videoSource: DataSource.Factory = source,
+    private val cachedOriginal: AudioCache.Handle? = null
 ) : MediaSource.Factory by delegate {
     private val hls by lazy {
         val network = OkHttpDataSource.Factory(api.playbackCalls(requireNotNull(account)))
             .setCacheControl(CacheControl.FORCE_NETWORK)
         // EVENT playlists grow at a stable URL. Only the revisioned media segments are immutable.
         HlsMediaSource.Factory(HlsDataSourceFactory { type ->
-            (if (type == C.DATA_TYPE_MEDIA) source else network).createDataSource()
+            (if (type == C.DATA_TYPE_MEDIA) videoSource else network).createDataSource()
         }).setPlaylistTrackerFactory { data, errors, parser, cmcd ->
             // A slow encoder is not a stuck live broadcast. HTTP/encoder failures still use the normal error policy.
             DefaultHlsPlaylistTracker(data, errors, parser, cmcd, VIDEO_PREPARATION_TIMEOUT_MS.toDouble() / SERVER_HLS_SEGMENT_MS)
@@ -144,7 +146,7 @@ internal class ServerMediaSourceFactory(
     override fun createMediaSource(mediaItem: MediaItem): MediaSource =
         if (mediaItem.asTrack()?.mediaType == "video") createVideoSource(mediaItem) else delegate.createMediaSource(mediaItem)
 
-    fun createVideoSource(mediaItem: MediaItem, cachedOriginal: AudioCache.Handle? = null): MediaSource =
+    fun createVideoSource(mediaItem: MediaItem, cachedOriginal: AudioCache.Handle? = this.cachedOriginal): MediaSource =
         ResolvedVideoSource(mediaItem) {
             val owner = requireNotNull(account)
             val uri = requireNotNull(mediaItem.localConfiguration).uri

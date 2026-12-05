@@ -25,6 +25,8 @@ class SessionStore(context: Context) {
     private val mutableOfflineCacheSize = MutableStateFlow(OfflineCacheSize.fromPreference(
         runCatching { settings.getLong("offline_cache_bytes", OfflineCacheSize.DEFAULT.bytes) }.getOrNull()))
     internal val offlineCacheSize = mutableOfflineCacheSize.asStateFlow()
+    private val mutableCacheVideos = MutableStateFlow(settings.getBoolean("cache_videos", false))
+    internal val cacheVideos = mutableCacheVideos.asStateFlow()
     private val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     private val mutableAccount = MutableStateFlow(read("account")?.let {
         runCatching { ApiJson.decodeFromString<Account>(it) }.getOrNull()
@@ -37,7 +39,8 @@ class SessionStore(context: Context) {
     internal val wifiNetwork = WifiNetwork(context)
     val playback = PlaybackStore(context).apply { setAccount(mutableAccount.value) }
     internal val artworkCache = MetadataArtworkCache().apply { setAccount(mutableAccount.value) }
-    internal val audioCache = AudioCache(context, maxBytes = offlineCacheSize.value.bytes, onSessionExpired = { clear(it) })
+    internal val audioCache = AudioCache(context, maxBytes = offlineCacheSize.value.bytes,
+        onSessionExpired = { clear(it) }, cacheVideos = cacheVideos.value)
         .apply { setAccount(mutableAccount.value) }
     private val mutableLibraryAccess = MutableStateFlow(0L)
     internal val libraryAccess = mutableLibraryAccess.asStateFlow()
@@ -69,6 +72,12 @@ class SessionStore(context: Context) {
         audioCache.setMaxBytes(size.bytes)
         settings.edit().putLong("offline_cache_bytes", size.bytes).apply()
         mutableOfflineCacheSize.value = size
+    }
+
+    @Synchronized internal fun chooseCacheVideos(enabled: Boolean) {
+        audioCache.setVideoCachingEnabled(enabled)
+        settings.edit().putBoolean("cache_videos", enabled).apply()
+        mutableCacheVideos.value = enabled
     }
 
     var pending: PendingLogin?

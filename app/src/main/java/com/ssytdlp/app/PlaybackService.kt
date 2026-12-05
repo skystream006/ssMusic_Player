@@ -132,6 +132,7 @@ class PlaybackService : MediaLibraryService() {
         lateinit var player: ExoPlayer
         player = ExoPlayer.Builder(this, renderers)
             .setMediaSourceFactory(ServerMediaSourceFactory(source, app.api, account,
+                videoSource = cache?.standaloneVideoFactory ?: source, cachedOriginal = cache,
                 onVideoPreparation = { item, phase, durationMs ->
                     session?.takeIf { it.player === player && player.currentMediaItem?.mediaId == item.mediaId }
                         ?.setSessionExtras(Bundle().apply {
@@ -161,14 +162,17 @@ class PlaybackService : MediaLibraryService() {
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 playing.value = isPlaying
-                if (isPlaying) cache?.cacheCurrent(player.cacheableUri(), retry = true)
+                if (isPlaying) cache?.cacheCurrent(player.cacheableUri(), retry = true,
+                    video = player.currentMediaItem?.asTrack()?.mediaType == "video")
             }
             override fun onEvents(player: Player, events: Player.Events) {
                 if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_TIMELINE_CHANGED)) {
                     session?.takeIf { it.player === player }?.let(callback::updateVideoAction)
                 }
-                if (player.playWhenReady && player.playbackState != Player.STATE_IDLE) {
-                    cache?.cacheCurrent(player.cacheableUri())
+                if (player.playWhenReady && player.playbackState != Player.STATE_IDLE &&
+                    (player.currentMediaItem?.asTrack()?.mediaType != "video" || player.playbackState == Player.STATE_READY)) {
+                    cache?.cacheCurrent(player.cacheableUri(),
+                        video = player.currentMediaItem?.asTrack()?.mediaType == "video")
                 }
             }
         })
@@ -185,8 +189,8 @@ class PlaybackService : MediaLibraryService() {
         return player
     }
 
-    private fun Player.cacheableUri(): Uri? = currentMediaItem?.takeUnless { it.asTrack()?.mediaType == "video" }
-        ?.localConfiguration?.uri
+    private fun Player.cacheableUri(): Uri? =
+        if (currentManifest is androidx.media3.exoplayer.hls.HlsManifest) null else currentMediaItem?.localConfiguration?.uri
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 

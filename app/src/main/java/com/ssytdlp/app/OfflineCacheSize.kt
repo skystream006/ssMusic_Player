@@ -9,12 +9,15 @@ internal enum class OfflineCacheSize(val bytes: Long, val label: String) {
     MIB_256(256L * 1024 * 1024, "256 MiB"),
     MIB_512(512L * 1024 * 1024, "512 MiB"),
     GIB_1(1024L * 1024 * 1024, "1 GiB"),
-    GIB_2(2L * 1024 * 1024 * 1024, "2 GiB");
+    GIB_5(5L * 1024 * 1024 * 1024, "5 GiB"),
+    GIB_20(20L * 1024 * 1024 * 1024, "20 GiB"),
+    GIB_100(100L * 1024 * 1024 * 1024, "100 GiB");
 
     companion object {
         val DEFAULT = MIB_32
         fun fromPreference(bytes: Long?): OfflineCacheSize =
-            entries.firstOrNull { it.bytes == bytes } ?: DEFAULT
+            entries.firstOrNull { it.bytes == bytes }
+                ?: if (bytes == 2L * GIB_1.bytes) GIB_1 else DEFAULT
     }
 }
 

@@ -103,6 +103,44 @@ class ServerMediaSourceTest {
     private fun manifest(text: String = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-ENDLIST\n") =
         text.toResponseBody("application/vnd.apple.mpegurl".toMediaType())
 
+    @Test fun cachedStandaloneOriginalPreparesAndSeeksBeforeAnyServerRequest() {
+        val bytes = java.nio.ByteBuffer.allocate(44 + 16_000).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray()); putInt(capacity() - 8); put("WAVEfmt ".toByteArray())
+            putInt(16); putShort(1); putShort(1); putInt(8_000); putInt(16_000)
+            putShort(2); putShort(16); put("data".toByteArray()); putInt(16_000)
+        }.array()
+        val api = api { 200 to bytes.toResponseBody("audio/wav".toMediaType()) }
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val cache = AudioCache(context, cacheVideos = true).apply { setAccount(account) }
+        val handle = cache.acquire(account, api.playbackCalls(account))
+        val track = Track("job", "movie.mp4", mediaType = "video",
+            streamUrl = "/api/jobs/job/stream/movie.mp4?userId=owner&v=7")
+        val item = track.toMediaItem(api)
+        runBlocking { requireNotNull(handle.cacheCurrent(item.localConfiguration!!.uri, video = true)).join() }
+        assertEquals(1, server.requestCount)
+        cache.setVideoCachingEnabled(false)
+        val phases = mutableListOf<VideoPreparation?>()
+        val player = ExoPlayer.Builder(context).setMediaSourceFactory(ServerMediaSourceFactory(
+            handle.factory, api, account, videoSource = handle.standaloneVideoFactory, cachedOriginal = handle,
+            onVideoPreparation = { _, phase, _ -> phases += phase })).build()
+        try {
+            player.setMediaItem(item)
+            player.prepare()
+            waitUntil { player.playerError != null || player.playbackState == Player.STATE_READY }
+            assertNull(player.playerError)
+            assertTrue(phases.isEmpty())
+            assertEquals(1, server.requestCount)
+            player.seekTo(500)
+            assertTrue(player.createMessage { _, _ -> }.send().blockUntilDelivered(5_000))
+            shadowOf(Looper.getMainLooper()).idle()
+            waitUntil { player.playerError != null || player.playbackState == Player.STATE_READY }
+            assertNull(player.playerError)
+            assertEquals(500L, player.currentPosition)
+            assertEquals(1, server.requestCount)
+            assertEquals(track, player.currentMediaItem?.asTrack())
+        } finally { player.release(); handle.close(); cache.setAccount(null) }
+    }
+
     @Test fun allServerVideoExtensionsUseAuthenticatedAdaptivePlaybackAndKeepOwnerAndRevision(): Unit = runBlocking {
         val seen = Collections.synchronizedList(mutableListOf<Request>())
         val api = api { request -> seen += request; 200 to manifest() }
@@ -372,12 +410,13 @@ class ServerMediaSourceTest {
         }
         val track = Track("job", "movie.mkv", mediaType = "video", streamUrl = stream)
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val cache = AudioCache(context).apply { setAccount(account) }
+        val cache = AudioCache(context, cacheVideos = true).apply { setAccount(account) }
         val handle = cache.acquire(account, api.playbackCalls(account))
         val phases = mutableListOf<VideoPreparation?>()
         val player = if (linked) createSongVideoPlayer(context, handle, api, account, stream, phases::add)
         else ExoPlayer.Builder(context).setMediaSourceFactory(ServerMediaSourceFactory(handle.factory, api, account,
-            onVideoPreparation = { _, phase, _ -> phases += phase })).build().apply { setMediaItem(track.toMediaItem(api)) }
+            onVideoPreparation = { _, phase, _ -> phases += phase },
+            videoSource = handle.standaloneVideoFactory, cachedOriginal = handle)).build().apply { setMediaItem(track.toMediaItem(api)) }
         try {
             player.prepare()
             waitUntil { player.playerError != null || player.playbackState == Player.STATE_READY }
@@ -440,6 +479,26 @@ class ServerMediaSourceTest {
             assertTrue(seen.all { it.url.encodedPath == path && it.url.queryParameter("format") == "hls" &&
                 it.url.queryParameter("userId") == "owner" && it.url.queryParameter("v") == "7" &&
                 it.header("Authorization") == "Bearer test" })
+            player.release()
+            assertTrue(runBlocking { cache.usedBytes() } > 0)
+            val requests = seen.count { it.url.queryParameter("asset").orEmpty().endsWith(".ts") }
+            val playlists = seen.count { it.url.queryParameter("asset").orEmpty().endsWith(".m3u8") }
+            val reopened = if (linked) createSongVideoPlayer(context, handle, api, account, stream)
+            else ExoPlayer.Builder(context).setMediaSourceFactory(ServerMediaSourceFactory(handle.factory, api, account,
+                videoSource = handle.standaloneVideoFactory, cachedOriginal = handle)).build()
+                .apply { setMediaItem(track.toMediaItem(api)) }
+            try {
+                reopened.prepare()
+                waitUntil { reopened.playerError != null || reopened.playbackState == Player.STATE_READY }
+                assertNull(reopened.playerError)
+                reopened.seekTo(7_000)
+                assertTrue(reopened.createMessage { _, _ -> }.send().blockUntilDelivered(5_000))
+                shadowOf(Looper.getMainLooper()).idle()
+                waitUntil { reopened.playerError != null || reopened.playbackState == Player.STATE_READY }
+                assertNull(reopened.playerError)
+                assertEquals(requests, seen.count { it.url.queryParameter("asset").orEmpty().endsWith(".ts") })
+                assertTrue(seen.count { it.url.queryParameter("asset").orEmpty().endsWith(".m3u8") } > playlists)
+            } finally { reopened.release() }
         } finally { player.release(); handle.close(); cache.setAccount(null) }
     }
 
