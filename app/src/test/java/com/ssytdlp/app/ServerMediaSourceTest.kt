@@ -120,9 +120,15 @@ class ServerMediaSourceTest {
         assertEquals(1, server.requestCount)
         cache.setVideoCachingEnabled(false)
         val phases = mutableListOf<VideoPreparation?>()
+        val sources = mutableListOf<Pair<String?, Boolean>>()
         val player = ExoPlayer.Builder(context).setMediaSourceFactory(ServerMediaSourceFactory(
             handle.factory, api, account, videoSource = handle.standaloneVideoFactory, cachedOriginal = handle,
-            onVideoPreparation = { _, phase, _ -> phases += phase })).build()
+            onVideoPreparation = { _, phase, _ -> phases += phase },
+            onVideoSource = { item, extension, cached ->
+                assertEquals(Looper.getMainLooper(), Looper.myLooper())
+                assertEquals(track, item.asTrack())
+                sources += extension to cached
+            })).build()
         try {
             player.setMediaItem(item)
             player.prepare()
@@ -130,6 +136,7 @@ class ServerMediaSourceTest {
             assertNull(player.playerError)
             assertTrue(phases.isEmpty())
             assertEquals(1, server.requestCount)
+            assertEquals(listOf("mp4" to true), sources)
             player.seekTo(500)
             assertTrue(player.createMessage { _, _ -> }.send().blockUntilDelivered(5_000))
             shadowOf(Looper.getMainLooper()).idle()
@@ -413,14 +420,18 @@ class ServerMediaSourceTest {
         val cache = AudioCache(context, cacheVideos = true).apply { setAccount(account) }
         val handle = cache.acquire(account, api.playbackCalls(account))
         val phases = mutableListOf<VideoPreparation?>()
-        val player = if (linked) createSongVideoPlayer(context, handle, api, account, stream, phases::add)
+        val sources = mutableListOf<Pair<String?, Boolean>>()
+        val recordSource: (String?, Boolean) -> Unit = { extension, cached -> sources += extension to cached }
+        val player = if (linked) createSongVideoPlayer(context, handle, api, account, stream, phases::add, recordSource)
         else ExoPlayer.Builder(context).setMediaSourceFactory(ServerMediaSourceFactory(handle.factory, api, account,
             onVideoPreparation = { _, phase, _ -> phases += phase },
-            videoSource = handle.standaloneVideoFactory, cachedOriginal = handle)).build().apply { setMediaItem(track.toMediaItem(api)) }
+            videoSource = handle.standaloneVideoFactory, cachedOriginal = handle,
+            onVideoSource = { _, extension, cached -> recordSource(extension, cached) })).build().apply { setMediaItem(track.toMediaItem(api)) }
         try {
             player.prepare()
             waitUntil { player.playerError != null || player.playbackState == Player.STATE_READY }
             assertNull(player.playerError)
+            assertTrue(sources.contains((if (linked) "m3u8" else "mkv") to false))
             assertEquals(listOf(VideoPreparation.CHECKING, VideoPreparation.TRANSCODING, null), phases)
             assertTrue(player.hasGrowingVideoPlaylist)
             assertEquals(16_000L, player.duration)
@@ -483,14 +494,18 @@ class ServerMediaSourceTest {
             assertTrue(runBlocking { cache.usedBytes() } > 0)
             val requests = seen.count { it.url.queryParameter("asset").orEmpty().endsWith(".ts") }
             val playlists = seen.count { it.url.queryParameter("asset").orEmpty().endsWith(".m3u8") }
-            val reopened = if (linked) createSongVideoPlayer(context, handle, api, account, stream)
+            sources.clear()
+            val reopened = if (linked) createSongVideoPlayer(context, handle, api, account, stream, onVideoSource = recordSource)
             else ExoPlayer.Builder(context).setMediaSourceFactory(ServerMediaSourceFactory(handle.factory, api, account,
-                videoSource = handle.standaloneVideoFactory, cachedOriginal = handle)).build()
+                videoSource = handle.standaloneVideoFactory, cachedOriginal = handle,
+                onVideoSource = { _, extension, cached -> recordSource(extension, cached) })).build()
                 .apply { setMediaItem(track.toMediaItem(api)) }
             try {
                 reopened.prepare()
                 waitUntil { reopened.playerError != null || reopened.playbackState == Player.STATE_READY }
                 assertNull(reopened.playerError)
+                assertTrue(sources.contains((if (linked) "m3u8" else "mkv") to true))
+                assertFalse(sources.any { !it.second })
                 reopened.seekTo(7_000)
                 assertTrue(reopened.createMessage { _, _ -> }.send().blockUntilDelivered(5_000))
                 shadowOf(Looper.getMainLooper()).idle()
