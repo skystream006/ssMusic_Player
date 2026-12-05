@@ -81,7 +81,8 @@ Standalone and linked song videos can play while ssMusic_Server is still
 transcoding. Once the first four-second H.264/AAC segments are ready, the player
 starts at the beginning and refreshes the HLS playlist as more segments arrive.
 In the mini-player, Now Playing, and fullscreen, the seek bar shows played time
-in the accent color. A neutral band on the same bar marks the available range;
+in the accent color, extending continuously to the current-position marker.
+A neutral band on the same bar marks the available range;
 the dim remainder is not ready yet. For a standalone video still being transcoded,
 the range grows as the server publishes segments, not as the phone buffers them.
 When FFprobe can determine the full source duration, ssMusic_Server sends it in

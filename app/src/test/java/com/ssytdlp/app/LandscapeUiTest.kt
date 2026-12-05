@@ -3,11 +3,13 @@ package com.ssytdlp.app
 import android.app.Application
 import android.content.Context
 import android.content.res.Configuration
+import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -15,7 +17,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -23,11 +29,14 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
+import androidx.core.view.drawToBitmap
 import androidx.test.core.app.ApplicationProvider
 import com.ssytdlp.app.core.Account
 import com.ssytdlp.app.core.Library
@@ -592,6 +601,64 @@ class LandscapeUiTest {
         compose.onNodeWithContentDescription("Play").assertIsDisplayed()
         compose.onNodeWithText("0:00").assertIsDisplayed()
         compose.onNodeWithText("1:00").assertIsDisplayed()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun playedTrackMeetsThePositionMarkerInBothDirectionsAndTransportLayouts() {
+        val state = mutableStateOf(playback)
+        val direction = mutableStateOf(LayoutDirection.Ltr)
+        val compact = mutableStateOf(false)
+        var accent = Color.Unspecified
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f),
+                LocalLayoutDirection provides direction.value) {
+                MusicTheme {
+                    accent = MaterialTheme.colorScheme.primary
+                    Box(Modifier.width(480.dp)) {
+                        PlayerTransport(state.value, {}, {}, {}, {}, {}, {}, compact = compact.value)
+                    }
+                }
+            }
+        }
+        for (layout in listOf(false, true)) {
+            for (layoutDirection in listOf(LayoutDirection.Ltr, LayoutDirection.Rtl)) {
+                for (position in listOf(6_000L, 30_000L, 54_000L)) {
+                    compose.runOnIdle {
+                        compact.value = layout
+                        direction.value = layoutDirection
+                        state.value = playback.copy(position = position)
+                    }
+                    val bounds = compose.onNodeWithContentDescription("Playback position")
+                        .fetchSemanticsNode().boundsInRoot
+                    compose.runOnIdle {
+                        val content = compose.activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
+                        val image = content.drawToBitmap()
+                        try {
+                            val color = accent.toArgb()
+                            val markerPixels = (bounds.left.toInt() until bounds.right.toInt()).filter { x ->
+                                image.getPixel(x, (bounds.center.y - 12f).toInt()) == color
+                            }
+                            assertTrue("Expected a position marker", markerPixels.isNotEmpty())
+                            val markerCenter = markerPixels.average().toInt()
+                            val playedStart = if (layoutDirection == LayoutDirection.Ltr)
+                                markerCenter - 8 else markerCenter + 8
+                            for (x in minOf(playedStart, markerCenter)..maxOf(playedStart, markerCenter)) {
+                                val pixel = image.getPixel(x, bounds.center.y.toInt())
+                                // Allow small native-canvas color rounding differences.
+                                assertTrue("Gap before marker at $position, $layoutDirection, compact=$layout, x=$x, " +
+                                    "bounds=$bounds, marker=$markerCenter, expected=$color, actual=$pixel",
+                                    listOf(24, 16, 8, 0).all { shift ->
+                                        kotlin.math.abs((color shr shift and 255) - (pixel shr shift and 255)) <= 4
+                                    })
+                            }
+                        } finally {
+                            image.recycle()
+                        }
+                    }
+                }
+            }
+        }
     }
 
     @Test
