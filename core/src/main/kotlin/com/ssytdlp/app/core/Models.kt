@@ -77,7 +77,7 @@ data class Track(
     @SerialName("private") val isPrivate: Boolean = false, val sourceJob: Job? = null,
     val libraryOwnerId: String? = null,
     val videoUrl: String? = null, val linkedVideo: LinkedVideo? = null,
-    val privatePlayback: Boolean = false
+    val privatePlayback: Boolean = false, val durationSeconds: Double? = null
 ) {
     val key: String get() = ApiJson.encodeToString(listOf(jobId, name))
     val displayTitle: String get() = title.ifBlank { name.substringAfterLast('/').substringBeforeLast('.') }
