@@ -148,7 +148,9 @@ Search applies within the selected filter. Other users cannot broaden the list.
 The launcher icon keeps the original SS/music-note design. **Settings > Appearance >
 Server theme** selects matching Midnight, Royal Purple, Gold, Green, Pink, or Black
 artwork, with a light or dark background matching **Dark appearance**. Blue Wave
-uses the original blue icon. The same logo is the default album art in the player
+uses the default icon with embossed, metallic-silver SS letters, music note, and circular
+ring, electric-blue/cyan accents, and a near-black background.
+The same logo is the default album art in the player
 and in library and queue thumbnails. Icons also follow preferences loaded from the server;
 Android retains the selected launcher entry across restarts.
 
