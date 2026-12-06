@@ -136,7 +136,7 @@ internal class ServerMediaSourceFactory(
     private fun hls(mediaItem: MediaItem, extension: String?): HlsMediaSource.Factory {
         val network = OkHttpDataSource.Factory(api.playbackCalls(requireNotNull(account)))
             .setCacheControl(CacheControl.FORCE_NETWORK)
-        // EVENT playlists grow at a stable URL. Only the revisioned media segments are immutable.
+        // Playlists stay fresh; revisioned TS segments and byte-range MP4 assets use the media cache.
         return HlsMediaSource.Factory(HlsDataSourceFactory { type ->
             (if (type == C.DATA_TYPE_MEDIA) observedVideoSource(videoSource, mediaItem, extension) else network).createDataSource()
         }).setPlaylistTrackerFactory { data, errors, parser, cmcd ->
@@ -153,9 +153,10 @@ internal class ServerMediaSourceFactory(
             val owner = requireNotNull(account)
             val uri = requireNotNull(mediaItem.localConfiguration).uri
             api.requireActiveOwner(owner)
-            val extension = mediaItem.asTrack()?.name?.let(::videoFileExtension)
+            val track = mediaItem.asTrack()
+            val extension = if (track?.libraryHls == true) "m3u8" else track?.name?.let(::videoFileExtension)
                 ?: videoFileExtension(uri.lastPathSegment.orEmpty())
-            if (cachedOriginal?.isFullyCached(uri) == true)
+            if (track?.libraryHls != true && cachedOriginal?.isFullyCached(uri) == true)
                 return@ResolvedVideoSource defaultPlayerSources(observedVideoSource(source, mediaItem, extension)).createMediaSource(mediaItem)
             val playback = api.resolveVideoPlayback(owner, uri.toString()) { phase, durationMs ->
                 withContext(Dispatchers.Main.immediate) { onVideoPreparation(mediaItem, phase, durationMs) }

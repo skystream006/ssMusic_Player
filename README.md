@@ -80,6 +80,12 @@ than being rotated to fit the screen.
 Standalone and linked song videos can play while ssMusic_Server is still
 transcoding. Once the first four-second H.264/AAC segments are ready, the player
 starts at the beginning and refreshes the HLS playlist as more segments arrive.
+Permanently converted library videos use the same authenticated HLS endpoint,
+with completed VOD playlists and byte-range fragmented MP4 renditions. They play
+without server playback caching or new transcoding, even when server video caching
+is disabled. The optional `libraryHls` track flag keeps these videos on the adaptive
+path instead of using a locally cached original. Phone-side video caching settings
+still apply to rendition bytes; playlists are always fetched fresh.
 In the mini-player, Now Playing, and fullscreen, the seek bar shows played time
 in the accent color, extending continuously to the current-position marker.
 A neutral band on the same bar marks the available range;
@@ -96,7 +102,8 @@ timeline. You can still seek the audio beyond it; the video catches up.
 Embedded and fullscreen video show the file extension, active video quality
 (for example, **480p**), and **Playing from local cache** or **Streaming from server**.
 Quality follows the decoded picture's shorter dimension, including portrait video.
-Standalone videos show their original file extension; linked videos use the stream
+Unconverted standalone videos show their original file extension; permanent library
+HLS and linked videos use the stream
 format (for example, **M3U8** for HLS). Unknown format or quality is shown explicitly
 until available. The source reflects actual media reads, not whether caching is
 enabled; partially cached playback can switch between cache and server.
