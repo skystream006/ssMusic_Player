@@ -328,6 +328,107 @@ class ServerMediaSourceTest {
 
     @Test fun linkedVideoUsesTheScopedGrowingStreamInsteadOfDownloadingTheOriginal() = checkGrowingVideo(linked = true)
 
+    @Test fun permanentLibraryHlsBypassesCachedOriginalWithPhoneVideoCachingDisabled() = checkLibraryHls(linked = false)
+
+    @Test fun permanentLinkedVideoPlaysByteRangesAndReusesPhoneCache() = checkLibraryHls(linked = true)
+
+    private fun checkLibraryHls(linked: Boolean) {
+        val files = ZipInputStream(requireNotNull(javaClass.getResourceAsStream("/hls/black-vod.zip"))).use { zip ->
+            buildMap { while (true) { val entry = zip.nextEntry ?: break; put(entry.name, zip.readBytes()) } }
+        }
+        val bytes = files.getValue("video.mp4")
+        val path = if (linked) "/api/jobs/job/video/song.mp3" else "/api/jobs/job/stream/movie.mkv"
+        val stream = "$path?userId=owner&v=7"
+        val revision = "b".repeat(64)
+        fun assetUrl(name: String) = "$stream&format=hls&asset=$revision%2F480p%2F$name"
+        val videoUrl = assetUrl("video.mp4")
+        val playlist = files.getValue("index.m3u8").decodeToString()
+            .replace("video.mp4", videoUrl)
+        val seen = CopyOnWriteArrayList<Request>()
+        val api = api(headers = { request, code ->
+            if (request.url.queryParameter("format") == "hls" && request.url.queryParameter("asset") == null)
+                setHeader("X-Media-Duration", "12")
+            if (code == 206) {
+                val range = requireNotNull(request.header("Range")).removePrefix("bytes=")
+                setHeader("Content-Range", "bytes $range/${bytes.size}")
+                setHeader("Accept-Ranges", "bytes")
+            }
+        }) { request ->
+            seen += request
+            when {
+                request.url.queryParameter("format") == null -> 200 to bytes.toResponseBody("video/mp4".toMediaType())
+                request.url.queryParameter("asset") == null ->
+                    200 to manifest("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=100000,RESOLUTION=32x32\n${assetUrl("index.m3u8")}\n")
+                request.url.queryParameter("asset") == "$revision/480p/index.m3u8" -> 200 to manifest(playlist)
+                request.url.queryParameter("asset") == "$revision/480p/video.mp4" -> {
+                    val range = requireNotNull(request.header("Range")).removePrefix("bytes=").split("-")
+                    val start = range[0].toInt()
+                    val end = range[1].toInt()
+                    206 to bytes.copyOfRange(start, end + 1).toResponseBody("video/mp4".toMediaType())
+                }
+                else -> 409 to json("""{"error":"Video changed"}""")
+            }
+        }
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val cache = AudioCache(context, cacheVideos = true).apply { setAccount(account) }
+        val handle = cache.acquire(account, api.playbackCalls(account))
+        val track = Track("job", "movie.mkv", mediaType = "video", streamUrl = stream, libraryHls = true)
+        val item = track.toMediaItem(api)
+        if (!linked) {
+            runBlocking { requireNotNull(handle.cacheCurrent(item.localConfiguration!!.uri, video = true)).join() }
+            assertTrue(runBlocking { handle.isFullyCached(item.localConfiguration!!.uri) })
+            cache.setVideoCachingEnabled(false)
+        }
+        val phases = mutableListOf<VideoPreparation?>()
+        val sources = mutableListOf<Pair<String?, Boolean>>()
+        fun player(): ExoPlayer = if (linked)
+            createSongVideoPlayer(context, handle, api, account, stream, phases::add,
+                onVideoSource = { extension, cached -> sources += extension to cached })
+        else ExoPlayer.Builder(context).setMediaSourceFactory(ServerMediaSourceFactory(handle.factory, api, account,
+            videoSource = handle.standaloneVideoFactory, cachedOriginal = handle,
+            onVideoPreparation = { _, phase, _ -> phases += phase },
+            onVideoSource = { _, extension, cached -> sources += extension to cached })).build()
+            .apply { setMediaItem(item) }
+        val player = player()
+        try {
+            player.prepare()
+            waitUntil { player.playerError != null || player.playbackState == Player.STATE_READY }
+            assertNull(player.playerError)
+            assertTrue(player.currentManifest is HlsManifest)
+            assertFalse(player.hasGrowingVideoPlaylist)
+            assertEquals(12_000L, player.duration)
+            assertEquals(12_000L, player.currentMediaItem?.mediaMetadata?.durationMs)
+            assertEquals(listOf(VideoPreparation.CHECKING, null), phases)
+            assertTrue(sources.contains("m3u8" to false))
+            if (!linked) assertEquals(track, player.currentMediaItem?.asTrack())
+            player.seekTo(9_000)
+            assertTrue(player.createMessage { _, _ -> }.send().blockUntilDelivered(5_000))
+            shadowOf(Looper.getMainLooper()).idle()
+            waitUntil { player.playerError != null || player.playbackState == Player.STATE_READY }
+            assertNull(player.playerError)
+            assertEquals(9_000L, player.currentPosition)
+            player.release()
+            val requests = seen.count { it.url.queryParameter("asset").orEmpty().endsWith("video.mp4") }
+            assertTrue(requests >= 2)
+            assertTrue(seen.any { it.header("Range") == "bytes=0-823" })
+            val playlists = seen.count { it.url.queryParameter("asset").orEmpty().endsWith("index.m3u8") }
+            sources.clear()
+            val reopened = player()
+            try {
+                reopened.prepare()
+                waitUntil { reopened.playerError != null || reopened.playbackState == Player.STATE_READY }
+                assertNull(reopened.playerError)
+                assertTrue(sources.contains("m3u8" to linked))
+                if (linked) assertEquals(requests, seen.count { it.url.queryParameter("asset").orEmpty().endsWith("video.mp4") })
+                else assertTrue(seen.count { it.url.queryParameter("asset").orEmpty().endsWith("video.mp4") } > requests)
+                assertTrue(seen.count { it.url.queryParameter("asset").orEmpty().endsWith("index.m3u8") } > playlists)
+                assertEquals(if (linked) 0 else 1, seen.count { it.url.queryParameter("format") == null })
+                assertTrue(seen.all { it.url.encodedPath == path && it.url.queryParameter("userId") == "owner" &&
+                    it.url.queryParameter("v") == "7" && it.header("Authorization") == "Bearer test" })
+            } finally { reopened.release() }
+        } finally { player.release(); handle.close(); cache.setAccount(null) }
+    }
+
     @Test fun absentOrInvalidDurationHintsLeaveTheHlsTimelineOpenEnded(): Unit = runBlocking {
         val hint = AtomicReference<String?>()
         val api = api(headers = { _, _ -> hint.get()?.let { setHeader("X-Media-Duration", it) } }) { 200 to manifest() }

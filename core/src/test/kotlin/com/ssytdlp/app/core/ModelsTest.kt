@@ -5,6 +5,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ModelsTest {
+    @Test fun `permanent library HLS metadata survives saved queues and defaults off for legacy servers`() {
+        val track = ApiJson.decodeFromString<Track>(
+            """{"name":"clip.mkv","mediaType":"video","libraryHls":true,"durationSeconds":12}""")
+        assertTrue(track.libraryHls)
+        assertEquals(track, ApiJson.decodeFromString<Track>(ApiJson.encodeToString(track)))
+        assertFalse(ApiJson.decodeFromString<Track>("""{"name":"legacy.mp4","mediaType":"video"}""").libraryHls)
+    }
+
     @Test fun `video duration in seconds survives serialization and is optional for legacy servers`() {
         val track = ApiJson.decodeFromString<Track>(
             """{"name":"clip.mp4","mediaType":"video","durationSeconds":125.75}""")
