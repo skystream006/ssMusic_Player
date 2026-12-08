@@ -41,7 +41,7 @@ Use the linked domain topic for exact entry symbols.
 | [auth-api](../../auth-api/SKILL.md) | `ServerApi.kt`, `ServerConfig.kt`, `SessionStore.kt`, `UiActivityGate.kt`; core `AuthProtocol.kt`, authentication models and `ServerResource` |
 | [playback](../../playback/SKILL.md) | `PlaybackConnection.kt`, `PlaybackService.kt`, `PlaybackPersistence.kt`, `PlaybackStore.kt`, `PlaybackPositionPolling.kt`, `AudioCache.kt`, `OfflineCacheSize.kt`, `AudioLevelMeter.kt` |
 | [platform](../../platform/SKILL.md) | `AppUpdater.kt`, `DebugLog.kt`; [Gradle root configuration](../../../build.gradle.kts), [app configuration](../../../app/build.gradle.kts), [core configuration](../../../core/build.gradle.kts), [properties](../../../gradle.properties), [wrapper](../../../gradle/wrapper/gradle-wrapper.properties), [workflows](../../../.github/workflows/) |
-| Resources and docs | [Resources](../../../app/src/main/res/) and [asset renderer](../../../scripts/render-wave-assets.ps1) belong to ui except security/update XML below; [README](../../../README.md) sections follow their feature owner |
+| Resources and docs | [Resources](../../../app/src/main/res/) belong to ui except security/update XML below; [README](../../../README.md) sections follow their feature owner |
 | Tests | [App JVM/Robolectric](../../../app/src/test/java/com/ssytdlp/app/), [core JVM](../../../core/src/test/kotlin/com/ssytdlp/app/core/), [device](../../../app/src/androidTest/java/com/ssytdlp/app/) suites follow behavior ownership |
 
 ## Shared-file ownership: route by symbol, not filename

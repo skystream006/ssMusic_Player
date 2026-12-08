@@ -836,12 +836,6 @@ unless enabled. Either section can be expanded manually.
 
 Artwork and fonts ship in the APK and work offline. Both fonts use the SIL Open Font
 License; their notices are bundled under `app/src/main/assets/font-licenses`.
-The original ribbon assets can be regenerated on Windows with PowerShell 7.6:
-
-```powershell
-./scripts/render-wave-assets.ps1
-```
-
 Native UI tests render login, library, and player previews into
 `app/build/outputs/ui-previews`. They include an 800dp tablet and a 320dp phone
 at 150% text size, and check visible artwork, text, and control bounds. The previews

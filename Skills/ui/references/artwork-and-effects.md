@@ -34,8 +34,7 @@ Do not add a second audio-analysis pipeline. Consult
 Appearance settings are persisted by `MusicViewModel.choose*` methods; server
 theme preferences and device-only appearance switches are different contracts.
 The [resources](../../../app/src/main/res/) contain skin XML, wave images, fonts,
-and icons. The [wave renderer](../../../scripts/render-wave-assets.ps1) is an
-existing PowerShell/System.Drawing asset tool, not a required app build step.
+and icons.
 Load binary resources and [licenses](../../../app/src/main/assets/font-licenses/)
 only for asset work; do not regenerate assets for unrelated UI changes.
 
