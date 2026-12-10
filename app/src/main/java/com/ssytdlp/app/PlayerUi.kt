@@ -888,29 +888,14 @@ internal fun LyricsContent(lyrics: SongMetadata?, position: Long, trackKey: Stri
             var tap by remember { mutableIntStateOf(0) }
             var seekTarget by remember { mutableStateOf<Int?>(null) }
             val target = seekTarget ?: active
-            val currentActive by rememberUpdatedState(target)
             val rowPadding = if (compact) 2.dp else 12.dp
-            val linePadding = with(LocalDensity.current) { rowPadding.toPx() }
-            val scrollConnection = remember(listState, linePadding) {
+            val scrollConnection = remember(listState) {
                 object : NestedScrollConnection {
-                    private var highlightedWasVisible = false
-
-                    private fun highlightVisible(): Boolean {
-                        val layout = listState.layoutInfo
-                        val line = layout.visibleItemsInfo.find { it.index == currentActive } ?: return false
-                        return line.offset + line.size - linePadding > layout.viewportStartOffset &&
-                            line.offset + linePadding < layout.viewportEndOffset
-                    }
-
                     override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                        if (source == NestedScrollSource.UserInput && available.y != 0f) manualScroll = true
-                        highlightedWasVisible = highlightVisible()
-                        return Offset.Zero
-                    }
-
-                    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                        // Keep tracking the user's fling, but never treat follow animations as manual scrolling.
-                        if (manualScroll && consumed.y != 0f && highlightedWasVisible && !highlightVisible()) following = false
+                        if (source == NestedScrollSource.UserInput && available.y != 0f) {
+                            manualScroll = true
+                            following = false
+                        }
                         return Offset.Zero
                     }
                 }

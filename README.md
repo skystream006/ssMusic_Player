@@ -747,6 +747,8 @@ The overlay does not reserve a separate toolbar row.
 Use the **SYLT/USLT** button to switch available sources; synchronized
 lyrics still follow playback and support tap-to-seek. Tap **Exit full screen lyrics**
 or press Android Back to return to the Lyrics tab without interrupting playback.
+Manually scrolling SYLT lyrics pauses auto-scrolling, even if the current line
+remains visible. Tap a lyric line to seek to it and resume auto-scrolling.
 Pinch in or out on either lyrics display to resize the text (75%–200%).
 The size is remembered on this device across songs, tab changes, and app restarts.
 The playback position slider still seeks within the current song.
