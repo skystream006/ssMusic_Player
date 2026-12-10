@@ -357,7 +357,7 @@ class LyricsUiTest {
         compose.onNodeWithText("Line 0").assertIsDisplayed()
     }
 
-    @Test fun smallMouseWheelScrollRetainsFollowingWithoutAFling() {
+    @Test fun smallMouseWheelScrollStopsFollowingUntilALyricIsTapped() {
         position.longValue = 100_000
         showLyrics()
         compose.onNodeWithTag("lyrics").performMouseInput {
@@ -366,7 +366,13 @@ class LyricsUiTest {
         }
         compose.onNodeWithText("Line 10").assertIsDisplayed()
         compose.runOnIdle { position.longValue = 300_000 }
-        compose.onNodeWithText("Line 30").assertIsDisplayed()
+        compose.onNodeWithText("Line 30").assertIsNotDisplayed()
+        compose.onNodeWithText("Line 10").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(100_000L), seeks)
+            position.longValue = 350_000
+        }
+        compose.onNodeWithText("Line 35").assertIsDisplayed()
     }
 
     @Test fun tappingAfterMouseWheelScrollRestoresFollowing() {
@@ -386,7 +392,7 @@ class LyricsUiTest {
         compose.onNodeWithText("Line 35").assertIsDisplayed()
     }
 
-    @Test fun smallManualScrollKeepingTheHighlightVisibleRetainsFollowing() {
+    @Test fun smallManualScrollKeepingTheHighlightVisibleStopsFollowingUntilALyricIsTapped() {
         position.longValue = 100_000
         showLyrics()
         compose.onNodeWithTag("lyrics").performTouchInput {
@@ -394,10 +400,18 @@ class LyricsUiTest {
         }
         compose.onNodeWithText("Line 10").assertIsDisplayed()
         compose.runOnIdle { position.longValue = 300_000 }
+        compose.onNodeWithText("Line 30").assertIsNotDisplayed()
+        compose.runOnIdle { position.longValue = 350_000 }
+        compose.onNodeWithText("Line 35").assertIsNotDisplayed()
+        compose.onNodeWithText("Line 10").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(100_000L), seeks)
+            position.longValue = 300_000
+        }
         compose.onNodeWithText("Line 30").assertIsDisplayed()
     }
 
-    @Test fun followingWaitsForTheOngoingDragToFinish() {
+    @Test fun endingAManualDragDoesNotResumeFollowing() {
         position.longValue = 100_000
         showLyrics()
         compose.onNodeWithTag("lyrics").performTouchInput {
@@ -411,7 +425,7 @@ class LyricsUiTest {
             advanceEventTime(300)
             up()
         }
-        compose.onNodeWithText("Line 30").assertIsDisplayed()
+        compose.onNodeWithText("Line 30").assertIsNotDisplayed()
     }
 
     @Test fun flingCancelsFollowingWhenItCarriesTheHighlightOutOfView() {
