@@ -1,4 +1,4 @@
-"""Recolor the bundled launcher artwork without changing its geometry. Requires Pillow."""
+"""Recolor the bundled artwork and generate adaptive launcher icons. Requires Pillow."""
 
 from pathlib import Path
 
@@ -15,6 +15,25 @@ THEMES = {
     "pink": "#bf3d78",
     "black": "#202124",
 }
+
+
+def adaptive_icon(name, dark):
+    background = "#080a10" if dark else "#f6f8f6"
+    output = RESOURCES.parent / "mipmap-anydpi-v26"
+    output.mkdir(exist_ok=True)
+    (output / f"{name}_adaptive.xml").write_text(
+        f'''<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background><color android:color="{background}" /></background>
+    <foreground>
+        <inset android:inset="16.6667%">
+            <bitmap android:src="@mipmap/{name}" android:gravity="fill" />
+        </inset>
+    </foreground>
+</adaptive-icon>
+''',
+        encoding="utf-8",
+    )
 
 
 def blend(start, end, amount):
@@ -40,9 +59,12 @@ def render(source, accent, dark):
 
 
 if __name__ == "__main__":
+    adaptive_icon("ic_launcher", dark=True)
     with Image.open(RESOURCES / "ic_launcher.png") as source:
         for theme, color in THEMES.items():
             for mode in ("light", "dark"):
+                name = f"ic_launcher_{theme}_{mode}"
                 render(source.convert("RGBA"), ImageColor.getrgb(color), mode == "dark").save(
-                    RESOURCES / f"ic_launcher_{theme}_{mode}.png", optimize=True
+                    RESOURCES / f"{name}.png", optimize=True
                 )
+                adaptive_icon(name, dark=mode == "dark")

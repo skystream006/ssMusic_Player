@@ -155,6 +155,9 @@ ring, electric-blue/cyan accents, and a near-black background.
 The same logo is the default album art in the player
 and in library and queue thumbnails. Icons also follow preferences loaded from the server;
 Android retains the selected launcher entry across restarts.
+All thirteen phone launcher variants use adaptive icons with opaque, theme-matched
+backgrounds, so phone and large-tablet launchers can apply their masks and sizes
+without adding white padding. In-app album-art fallbacks retain the original images.
 
 Android Auto's launcher and app-switcher icon follows the same theme and light/dark
 appearance. Its adaptive artwork fills the car's icon bubble without a white border.
@@ -167,7 +170,7 @@ launcher entries, including the first upgrade to theme-aware icons, may require
 re-adding an existing home-screen shortcut on some launchers. No additional
 permission is required, and changing the icon does not stop playback.
 
-To regenerate the twelve variants from the bundled icon, install Pillow in a
+To regenerate the twelve variants and all thirteen adaptive phone icons from the bundled icon, install Pillow in a
 Python virtual environment and run `python scripts/render-launcher-icons.py`.
 Then run `powershell -File scripts/render-car-icons.ps1` to regenerate the cropped
 car artwork and adaptive icons from those launcher variants.
