@@ -9,6 +9,7 @@ import android.graphics.Canvas
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.AdaptiveIconDrawable
+import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.ssytdlp.app.core.Preferences
@@ -17,6 +18,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [26, 34], application = Application::class)
@@ -79,6 +81,31 @@ class LauncherIconTest {
         assertLauncher("LauncherGoldDark", R.mipmap.ic_launcher_gold_dark)
     }
 
+    @Test
+    @Config(sdk = [34], qualifiers = "w800dp-h1280dp-xxxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun allLauncherIconsFillPhoneAndTabletMasks() {
+        val entries = context.packageManager.queryIntentActivities(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(context.packageName),
+            PackageManager.MATCH_DISABLED_COMPONENTS
+        )
+        assertEquals(13, entries.size)
+        entries.forEach { entry ->
+            val icon = context.getDrawable(entry.activityInfo.icon)!!
+            assertTrue(icon is AdaptiveIconDrawable)
+            listOf(48, 192).forEach { size ->
+                val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                icon.setBounds(0, 0, size, size)
+                icon.draw(Canvas(bitmap))
+                listOf(size / 16 to size / 2, size * 15 / 16 to size / 2,
+                    size / 2 to size / 16, size / 2 to size * 15 / 16,
+                    size / 2 to size / 2).forEach { (x, y) ->
+                    assertEquals(entry.activityInfo.name, 255, Color.alpha(bitmap.getPixel(x, y)))
+                }
+            }
+        }
+    }
+
     private fun assertLauncher(alias: String, artwork: Int) {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(context.packageName)
         val launchers = context.packageManager.queryIntentActivities(intent, 0)
@@ -86,7 +113,22 @@ class LauncherIconTest {
         val info = launchers.single().activityInfo
         assertEquals("${context.packageName}.$alias", info.name)
         assertEquals(MainActivity::class.java.name, info.targetActivity)
-        assertEquals(artwork, info.icon)
+        assertEquals("${context.resources.getResourceEntryName(artwork)}_adaptive",
+            context.resources.getResourceEntryName(info.icon))
+        assertEquals(artwork, LauncherIcon.currentArtwork(context))
+        assertTrue(context.getDrawable(LauncherIcon.currentArtwork(context)) is BitmapDrawable)
+        val phoneIcon = context.getDrawable(info.icon)!!
+        assertTrue(phoneIcon is AdaptiveIconDrawable)
+        val phoneBackground = (phoneIcon as AdaptiveIconDrawable).background
+        listOf(48, 192).forEach { size ->
+            val phoneBitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            phoneBackground.setBounds(0, 0, size, size)
+            phoneBackground.draw(Canvas(phoneBitmap))
+            val expected = if (alias.endsWith("Light")) Color.rgb(246, 248, 246) else Color.rgb(8, 10, 16)
+            listOf(0 to size / 2, size - 1 to size / 2, size / 2 to 0, size / 2 to size - 1).forEach { (x, y) ->
+                assertEquals(expected, phoneBitmap.getPixel(x, y))
+            }
+        }
         val cars = context.packageManager.queryIntentServices(
             Intent("android.media.browse.MediaBrowserService").setPackage(context.packageName), 0)
         assertEquals(1, cars.size)
